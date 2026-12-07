@@ -1,7 +1,7 @@
 import Foundation
 
 struct DepartureSchedule {
-    enum Kind {
+    enum Kind: Equatable {
         case planned, predicted, historical, interval, unpublished, unavailable
     }
 
@@ -57,7 +57,7 @@ struct DepartureSchedule {
             let rows = group.records("times").compactMap { item -> Row? in
                 guard let departure = time(item.text("time")) else { return nil }
                 let note = item.text("noteText")
-                if item.integer("isDelete") == 1 {
+                if item.integer("isDelete") == 1, !note.contains("停发"), !note.contains("取消") {
                     return Row(time: departure, note: note.isEmpty ? "停发" : "停发 · \(note)")
                 }
                 return Row(time: departure, note: note.isEmpty ? nil : note)

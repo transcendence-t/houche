@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   simulator:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -22,7 +22,7 @@ jobs:
       - name: Build and start Houche on an iPhone simulator
         run: |
           device=$(xcrun simctl list devices available -j | jq -er \
-            '[.devices[][] | select(.isAvailable and .name == "iPhone 17")][0].udid')
+            '[.devices[][] | select(.isAvailable and (.name | startswith("iPhone")))][0].udid')
           xcodebuild -project ios/Houche.xcodeproj -scheme Houche \
             -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/houche" \
             CODE_SIGNING_ALLOWED=NO build -quiet

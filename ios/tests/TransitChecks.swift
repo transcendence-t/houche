@@ -39,6 +39,10 @@ struct TransitChecks {
         ], stopOrder: 3)
         precondition(arrival.seconds == 120 && arrival.shouldNotify)
         precondition(arrival.vehicles.first?.order == 2)
+        let arrived = ChelaileClient.parseArrival(["buses": [["order": 3, "state": 1]]], targetOrder: 3)
+        precondition(arrived.headline == "已到站" && arrived.seconds == 0 && arrived.shouldNotify)
+        let away = ChelaileClient.parseArrival(["buses": [["order": 2, "state": 1]]], targetOrder: 3)
+        precondition(!away.shouldNotify)
         print("iOS transit and timetable checks passed")
     }
 }

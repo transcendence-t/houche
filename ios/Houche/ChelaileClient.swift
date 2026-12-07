@@ -153,12 +153,18 @@ struct ChelaileClient {
         var vehicles: [Vehicle] = []
         var predictions: [(seconds: Int, stops: Int, distance: Int)] = []
         var nearestOrder = 0
+        var arrivedAtTarget = false
         for bus in response.records("buses") {
             let order = bus.integer("order") ?? -1
             guard order > 0 || validCoordinates(bus.decimal("lat"), bus.decimal("lng")) else { continue }
             let id = bus.text("licence")
             let vehicleID = id == bus.text("busId") ? "" : id
-            vehicles.append(Vehicle(id: vehicleID, stopName: "", order: order, arrived: bus.integer("state") == 1))
+            let arrived = bus.integer("state") == 1
+            vehicles.append(Vehicle(id: vehicleID, stopName: "", order: order, arrived: arrived))
+            if arrived && order == targetOrder {
+                arrivedAtTarget = true
+                continue
+            }
             if order > targetOrder { continue }
             nearestOrder = max(nearestOrder, order)
             let estimate = bus.records("travels").first { $0.integer("order") == targetOrder }
@@ -167,6 +173,10 @@ struct ChelaileClient {
             }
         }
         predictions.sort { $0.seconds < $1.seconds }
+        if arrivedAtTarget {
+            let next = predictions.first.map { "下一班 " + etaText($0.seconds) } ?? ""
+            return Arrival(headline: "已到站", detail: next, seconds: 0, approaching: true, vehicles: vehicles)
+        }
         if let best = predictions.first {
             let distance = best.distance > 0 ? "\(best.distance) 米" : ""
             var detail = TransitClient.combine(best.stops > 0 ? "还有 \(best.stops) 站" : "", distance)

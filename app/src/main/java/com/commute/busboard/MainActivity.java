@@ -1094,7 +1094,10 @@ public final class MainActivity extends Activity {
                 if (group.headwayMinutes > 0) rows.add("约 " + group.headwayMinutes + " 分钟一班");
                 List<String> departures = new ArrayList<>();
                 for (Departure trip : group.departures) {
-                    String note = trip.note.isEmpty() ? (trip.cancelled ? "停发" : "") : trip.note;
+                    String note = trip.note;
+                    if (trip.cancelled && !note.contains("停发") && !note.contains("取消")) {
+                        note = TransitSource.combine("停发", note);
+                    }
                     departures.add(trip.time + (note.isEmpty() ? "" : "（" + note + "）"));
                 }
                 if (!departures.isEmpty()) rows.add(TextUtils.join("　", departures));

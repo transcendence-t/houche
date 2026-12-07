@@ -228,6 +228,7 @@ struct TimetableView: View {
     @EnvironmentObject private var store: TransitStore
     @State private var schedule: DepartureSchedule?
     @State private var failed = false
+    @State private var requestID = UUID()
 
     var body: some View {
         List {
@@ -237,6 +238,12 @@ struct TimetableView: View {
                 if !route.from.isEmpty {
                     Text("发车站 · \(route.from)").foregroundStyle(.secondary)
                 }
+            }
+
+            if failed {
+                QueryMessage(text: "时刻表查询失败，请下拉重试。")
+            } else if schedule == nil {
+                ProgressView("正在查询发车时刻表…")
             }
 
             if let schedule {
@@ -272,10 +279,6 @@ struct TimetableView: View {
                         if !item.element.title.isEmpty { Text(item.element.title) }
                     }
                 }
-            } else if failed {
-                QueryMessage(text: "时刻表查询失败，请下拉重试。")
-            } else {
-                ProgressView("正在查询发车时刻表…")
             }
         }
         .navigationTitle("发车时刻表")
@@ -285,13 +288,15 @@ struct TimetableView: View {
     }
 
     private func load() async {
+        let current = UUID()
+        requestID = current
+        failed = false
         do {
             let result = try await store.client.timetable(city: city, route: route)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, requestID == current else { return }
             schedule = result
-            failed = false
         } catch {
-            if !Task.isCancelled { failed = true }
+            if !Task.isCancelled, requestID == current { failed = true }
         }
     }
 }
