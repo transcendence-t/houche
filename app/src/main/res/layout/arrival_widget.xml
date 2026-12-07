@@ -1,0 +1,23 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background" android:orientation="horizontal"
+    android:gravity="center_vertical" android:paddingStart="14dp" android:paddingEnd="6dp">
+
+    <LinearLayout android:id="@+id/widget_body"
+        android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:orientation="vertical" android:gravity="center_vertical">
+
+        <TextView android:id="@+id/widget_route" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:text="候车" android:textColor="#15181D"
+            android:textSize="14sp" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_eta" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:text="添加收藏即可看车" android:textColor="#0A2A6B"
+            android:textSize="21sp" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:textColor="#555F6D" android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView android:id="@+id/widget_refresh" android:layout_width="48dp" android:layout_height="48dp"
+        android:gravity="center" android:background="?android:attr/selectableItemBackground"
+        android:text="⟳" android:contentDescription="刷新小组件" android:textColor="#1F5FD6" android:textSize="26sp" />
+</LinearLayout>

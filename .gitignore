@@ -1,0 +1,6 @@
+/base.apk
+/dist/*
+!/dist/houche.apk
+/out/
+*.jks
+*.keystore
