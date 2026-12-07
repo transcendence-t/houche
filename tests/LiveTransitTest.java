@@ -8,6 +8,7 @@ import com.commute.busboard.TransitSource.Arrival;
 import com.commute.busboard.TransitSource.Route;
 import com.commute.busboard.TransitSource.Stop;
 import com.commute.busboard.TransitSource.StopRoute;
+import com.commute.busboard.TransitSource.Timetable;
 
 public final class LiveTransitTest {
     public static void main(String[] args) throws Exception {
@@ -38,6 +39,9 @@ public final class LiveTransitTest {
         }
         System.out.printf("建阳 K3 小写/大写一致 | %d 站 | %s %s | %d 辆实时车辆 | 建阳附近 %d 站%n",
                 stations.size(), stop.name, arrival.headline, arrival.vehicles.size(), nearby.size());
+        for (Route direction : lower) {
+            if (direction.name.equals("K3路（建阳）")) verifyTimetable(source, "南平市", direction);
+        }
     }
 
     private static void verify(TransitSource source, String city, String label) throws Exception {
@@ -60,6 +64,17 @@ public final class LiveTransitTest {
         System.out.printf("%s · %s | %d 个附近站点 | 高新区 %d 条线路方向（附近入口） | 1路 %d 站 | 娃哈哈幼儿园 %s %s | %d 辆带定位%n",
                 label, city, nearby.size(), nearbyService.size(), stops.size(), arrival.headline,
                 arrival.detail.replace('\n', ' '), positioned);
+        verifyTimetable(source, city, route);
+    }
+
+    private static void verifyTimetable(TransitSource source, String city, Route route) throws Exception {
+        Timetable timetable = source.timetable(city, route);
+        int departures = timetable.groups.stream().mapToInt(group -> group.departures.size()).sum();
+        if (timetable.windows.isEmpty() || departures == 0) {
+            throw new AssertionError("Missing origin timetable for " + route.name + " " + route.heading());
+        }
+        System.out.printf("%s %s | 首班 %s 末班 %s | %s %d 班%n", route.name, route.heading(),
+                timetable.windows.get(0).first, timetable.windows.get(0).last, timetable.kind, departures);
     }
 
     private static void bothDirections(String label, List<StopRoute> services) {

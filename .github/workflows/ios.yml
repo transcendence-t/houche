@@ -1,0 +1,47 @@
+name: Build and test iOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check transit and timetable parsing
+        run: |
+          xcrun swiftc -swift-version 5 -o "$RUNNER_TEMP/transit-checks" \
+            ios/Houche/TransitModels.swift ios/Houche/TransitClient.swift \
+            ios/Houche/ChelaileClient.swift ios/Houche/DepartureSchedule.swift \
+            ios/tests/TransitChecks.swift
+          "$RUNNER_TEMP/transit-checks"
+      - name: Build and start Houche on an iPhone simulator
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er \
+            '[.devices[][] | select(.isAvailable and .name == "iPhone 17")][0].udid')
+          xcodebuild -project ios/Houche.xcodeproj -scheme Houche \
+            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/houche" \
+            CODE_SIGNING_ALLOWED=NO build -quiet
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          app="$RUNNER_TEMP/houche/Build/Products/Debug-iphonesimulator/Houche.app"
+          xcrun simctl install "$device" "$app"
+          identifier=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          test -f "$app/cities.txt"
+          test -f "$app/chelaile-cities.tsv"
+          xcrun simctl launch "$device" "$identifier"
+          sleep 3
+          xcrun simctl spawn "$device" launchctl list | grep -F "$identifier"
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/houche-home.png"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/houche-ios-simulator.zip"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: houche-ios-simulator
+          path: |
+            ${{ runner.temp }}/houche-ios-simulator.zip
+            ${{ runner.temp }}/houche-home.png
+          retention-days: 7

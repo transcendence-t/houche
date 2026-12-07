@@ -38,7 +38,55 @@ public final class TransitTest {
         equal(false, TransitSource.ArrivalRules.isEtaImminent(0));
         equal(true, TransitSource.ArrivalRules.isEtaImminent(45));
         equal(false, TransitSource.ArrivalRules.isEtaImminent(46));
-        System.out.println("Transit models and arrival rules passed");
+        timetableContracts();
+        System.out.println("Transit models, arrival rules and timetables passed");
+    }
+
+    private static void timetableContracts() throws Exception {
+        var route = new JSONObject("{\"firstLast\":[{\"first\":\"07:40\",\"last\":\"23:00\"}],\"planTime\":\"10:11\"}");
+        var departures = new JSONObject("{\"special\":\"1\",\"nextTime\":\"10:32\",\"list\":[{"
+                + "\"group\":\"10:00~16:00\",\"times\":[{\"time\":\"10:11\",\"isDelete\":1,\"noteText\":\"停发\"},"
+                + "{\"time\":\"10:32\"},{\"time\":\"--:--\"}]}]}");
+        var planned = MyGolbs.parseTimetable("南平市", route, departures);
+        equal(TransitSource.Timetable.Kind.PLANNED, planned.kind);
+        equal("07:40", planned.windows.get(0).first);
+        equal("23:00", planned.windows.get(0).last);
+        equal("10:32", planned.next);
+        equal("10:00~16:00", planned.groups.get(0).title);
+        var trips = planned.groups.get(0).departures;
+        equal(2, trips.size());
+        equal(true, trips.get(0).cancelled);
+        equal("停发", trips.get(0).note);
+        equal("10:32", trips.get(1).time);
+        equal(TransitSource.Timetable.Kind.PREDICTED, MyGolbs.parseTimetable("泉州市", route, departures).kind);
+        var unpublished = MyGolbs.parseTimetable("南平市", route, null);
+        equal(TransitSource.Timetable.Kind.UNPUBLISHED, unpublished.kind);
+        equal("10:11", unpublished.next);
+        equal(0, unpublished.groups.size());
+
+        var line = new JSONObject("{\"line\":{\"firstTime\":\"06:20\",\"lastTime\":\"21:30\"}}");
+        var historicResponse = new JSONObject("{\"timeTableType\":2,\"timetable\":{"
+                + "\"depTitle\":\"历史班次首站发车时间\",\"nearDepTime\":\"0\","
+                + "\"timetable\":[{\"fTime\":\"06:20\",\"eTime\":\"10:00\","
+                + "\"schedules\":[{\"time\":\"06:24\"},{\"time\":\"06:42\"}],\"times\":[\"06:24\"]}]}}");
+        var historical = Chelaile.parseTimetable(line, historicResponse);
+        equal(TransitSource.Timetable.Kind.HISTORICAL, historical.kind);
+        equal("06:20", historical.windows.get(0).first);
+        equal("21:30", historical.windows.get(0).last);
+        equal("", historical.next);
+        equal("06:20 – 10:00", historical.groups.get(0).title);
+        equal("06:42", historical.groups.get(0).departures.get(1).time);
+        var interval = Chelaile.parseTimetable(line, new JSONObject("{\"timeTableType\":2}"));
+        equal(TransitSource.Timetable.Kind.INTERVAL, interval.kind);
+        equal(0, interval.groups.size());
+        equal("21:30", interval.windows.get(0).last);
+        var prediction = Chelaile.parseTimetable(line, new JSONObject("{\"timeTableType\":1,\"timetable\":{"
+                + "\"depTitle\":\"首站发车预测\",\"nearDepTime\":\"19:54\",\"timetable\":[{\"fTime\":\"19:00\","
+                + "\"eTime\":\"20:00\",\"depInterval\":12,\"times\":[\"19:42\",\"19:54\"]}]}}"));
+        equal(TransitSource.Timetable.Kind.PREDICTED, prediction.kind);
+        equal("19:54", prediction.next);
+        equal(12, prediction.groups.get(0).headwayMinutes);
+        equal("19:42", prediction.groups.get(0).departures.get(0).time);
     }
 
     private static void equal(Object expected, Object actual) {

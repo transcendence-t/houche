@@ -31,7 +31,66 @@ final class MyGolbs extends TransitSource {
     }
 
     @Override List<Stop> stops(String city, Route route) throws IOException, JSONException {
-        return parseStops(post("103", city, "LINENAME", route.name, "DIRECTION", route.direction));
+        return parseStops(lineInfo(city, route));
+    }
+
+    private JSONObject lineInfo(String city, Route route) throws IOException, JSONException {
+        return post("103", city, "LINENAME", route.name, "DIRECTION", route.direction);
+    }
+
+    @Override Timetable timetable(String city, Route route) throws IOException, JSONException {
+        JSONObject line = lineInfo(city, route);
+        Timetable hours = parseTimetable(city, line, null);
+        String routeId = field(line, "routeId");
+        if (line.optInt("showDepart") != 1 || routeId.isEmpty()) return hours;
+        try {
+            JSONObject departures = post("207", city, "DIRECTION", route.direction, "ROUTEID", routeId);
+            return parseTimetable(city, line, departures);
+        } catch (IOException | JSONException e) {
+            if (hours.windows.isEmpty() && hours.next.isEmpty()) throw e;
+            return hours.unavailable();
+        }
+    }
+
+    static Timetable parseTimetable(String city, JSONObject line, JSONObject timetable) {
+        List<OperatingWindow> windows = new ArrayList<>();
+        JSONArray ranges = array(line, "firstLast");
+        for (int i = 0; i < ranges.length(); i++) {
+            JSONObject range = ranges.optJSONObject(i);
+            if (range == null) continue;
+            OperatingWindow window = new OperatingWindow(field(range, "first"), field(range, "last"));
+            if (!window.isEmpty()) windows.add(window);
+        }
+        if (windows.isEmpty()) {
+            OperatingWindow window = new OperatingWindow(field(line, "beginTime"), field(line, "endTime"));
+            if (!window.isEmpty()) windows.add(window);
+        }
+
+        List<DepartureGroup> groups = new ArrayList<>();
+        String next = departureTime(field(line, "planTime"));
+        if (timetable == null) return new Timetable(windows, groups, next, Timetable.Kind.UNPUBLISHED);
+        String suppliedNext = departureTime(field(timetable, "nextTime"));
+        if (!suppliedNext.isEmpty()) next = suppliedNext;
+        JSONArray lists = array(timetable, "list");
+        for (int i = 0; i < lists.length(); i++) {
+            JSONObject group = lists.optJSONObject(i);
+            if (group == null) continue;
+            List<Departure> departures = new ArrayList<>();
+            JSONArray times = array(group, "times");
+            for (int j = 0; j < times.length(); j++) {
+                JSONObject item = times.optJSONObject(j);
+                if (item == null) continue;
+                String time = departureTime(field(item, "time"));
+                if (!time.isEmpty()) departures.add(new Departure(time, field(item, "noteText"), item.optInt("isDelete") == 1));
+            }
+            if (!departures.isEmpty()) groups.add(new DepartureGroup(field(group, "group"), departures, -1));
+        }
+        Timetable.Kind kind = Timetable.Kind.UNPUBLISHED;
+        if (!groups.isEmpty()) {
+            kind = timetable.optInt("special") == 1 && !city.equals("泉州市")
+                    ? Timetable.Kind.PLANNED : Timetable.Kind.PREDICTED;
+        }
+        return new Timetable(windows, groups, next, kind);
     }
 
     @Override List<Stop> searchStops(String city, String keyword) throws IOException, JSONException {

@@ -13,14 +13,18 @@ import java.text.Normalizer;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 abstract class TransitSource {
+    private static final Pattern DEPARTURE_TIME = Pattern.compile("(?:[0-9]|[012][0-9]):[0-5][0-9]");
+
     abstract List<Route> routes(String city, String keyword) throws IOException, JSONException;
     abstract List<Stop> searchStops(String city, String keyword) throws IOException, JSONException;
     abstract List<Stop> nearby(String city, double lat, double lon) throws IOException, JSONException;
     abstract List<StopRoute> stopRoutes(String city, Stop stop) throws IOException, JSONException;
     abstract List<Stop> stops(String city, Route route) throws IOException, JSONException;
     abstract Arrival arrival(String city, Route route, Stop stop) throws IOException, JSONException;
+    abstract Timetable timetable(String city, Route route) throws IOException, JSONException;
 
     static String searchKey(String keyword) {
         return Normalizer.normalize(keyword, Normalizer.Form.NFKC).trim().toUpperCase(Locale.ROOT);
@@ -76,6 +80,64 @@ abstract class TransitSource {
             this.route = route;
             this.preview = preview;
         }
+    }
+
+    static final class Timetable {
+        enum Kind { PLANNED, PREDICTED, HISTORICAL, INTERVAL, UNPUBLISHED, UNAVAILABLE }
+
+        final List<OperatingWindow> windows;
+        final List<DepartureGroup> groups;
+        final String next;
+        final Kind kind;
+
+        Timetable(List<OperatingWindow> windows, List<DepartureGroup> groups, String next, Kind kind) {
+            this.windows = windows;
+            this.groups = groups;
+            this.next = next;
+            this.kind = kind;
+        }
+
+        Timetable unavailable() {
+            return new Timetable(windows, groups, next, Kind.UNAVAILABLE);
+        }
+    }
+
+    static final class OperatingWindow {
+        final String first, last;
+
+        OperatingWindow(String first, String last) {
+            this.first = departureTime(first);
+            this.last = departureTime(last);
+        }
+
+        boolean isEmpty() { return first.isEmpty() && last.isEmpty(); }
+    }
+
+    static final class DepartureGroup {
+        final String title;
+        final List<Departure> departures;
+        final int headwayMinutes;
+
+        DepartureGroup(String title, List<Departure> departures, int headwayMinutes) {
+            this.title = title;
+            this.departures = departures;
+            this.headwayMinutes = headwayMinutes;
+        }
+    }
+
+    static final class Departure {
+        final String time, note;
+        final boolean cancelled;
+
+        Departure(String time, String note, boolean cancelled) {
+            this.time = time;
+            this.note = note;
+            this.cancelled = cancelled;
+        }
+    }
+
+    static String departureTime(String value) {
+        return DEPARTURE_TIME.matcher(value).matches() ? value : "";
     }
 
     static final class Vehicle {

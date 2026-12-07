@@ -150,8 +150,7 @@ final class Chelaile extends TransitSource {
     }
 
     @Override List<Stop> stops(String city, Route route) throws IOException, JSONException {
-        JSONObject response = request("line!encryptedLineDetail.action", city, "lineId", route.id,
-                "lat", "", "lng", "", "geo_lat", "", "geo_lng", "");
+        JSONObject response = lineDetails(city, route);
         JSONArray rows = array(response, "stations");
         List<Stop> stops = new ArrayList<>();
         for (int i = 0; i < rows.length(); i++) {
@@ -161,6 +160,89 @@ final class Chelaile extends TransitSource {
                     item.optDouble("wgsLat"), item.optDouble("wgsLng"), -1));
         }
         return stops;
+    }
+
+    private JSONObject lineDetails(String city, Route route) throws IOException, JSONException {
+        return request("line!encryptedLineDetail.action", city, "lineId", route.id,
+                "lat", "", "lng", "", "geo_lat", "", "geo_lng", "");
+    }
+
+    @Override Timetable timetable(String city, Route route) throws IOException, JSONException {
+        JSONObject details = lineDetails(city, route);
+        JSONObject line = details.optJSONObject("line");
+        String name = line == null ? "" : field(line, "name");
+        if (name.isEmpty()) name = route.name.replaceFirst("(?i)^([A-Z]*[0-9]+)路$", "$1");
+        try {
+            // Omitting tabType keeps the origin departures available for lines using historical reference data.
+            JSONObject departures = request("line!preStartTimetableNew.action", city, "lineId", route.id,
+                    "lineNo", name, "direction", route.direction);
+            return parseTimetable(details, departures);
+        } catch (IOException | JSONException e) {
+            Timetable hours = parseTimetable(details, null);
+            if (hours.windows.isEmpty() && hours.next.isEmpty()) throw e;
+            return hours.unavailable();
+        }
+    }
+
+    static Timetable parseTimetable(JSONObject details, JSONObject response) {
+        JSONObject line = details.optJSONObject("line");
+        List<OperatingWindow> windows = Collections.emptyList();
+        if (line != null) {
+            OperatingWindow window = new OperatingWindow(field(line, "firstTime"), field(line, "lastTime"));
+            if (!window.isEmpty()) windows = Collections.singletonList(window);
+        }
+        String next = departureTime(field(details, "preStartTime"));
+        List<DepartureGroup> groups = new ArrayList<>();
+        Timetable.Kind kind = Timetable.Kind.UNPUBLISHED;
+        if (response == null) return new Timetable(windows, groups, next, kind);
+
+        boolean interval = response.optInt("timeTableType") == 2;
+        JSONObject block = response.optJSONObject("timetable");
+        if (block == null) {
+            return new Timetable(windows, groups, next, interval ? Timetable.Kind.INTERVAL : kind);
+        }
+        String title = field(block, "depTitle");
+        boolean historical = title.contains("历史") || (title.isEmpty() && interval);
+        if (!historical) {
+            String prediction = departureTime(field(block, "nearDepTime"));
+            if (!prediction.isEmpty()) next = prediction;
+        }
+        boolean hasDepartures = false;
+        JSONArray lists = array(block, "timetable");
+        for (int i = 0; i < lists.length(); i++) {
+            JSONObject group = lists.optJSONObject(i);
+            if (group == null) continue;
+            List<Departure> departures = parseDepartures(group);
+            int headway = group.optInt("depInterval", -1);
+            if (departures.isEmpty() && headway <= 0) continue;
+            OperatingWindow range = new OperatingWindow(field(group, "fTime"), field(group, "eTime"));
+            String label = range.first.isEmpty() || range.last.isEmpty()
+                    ? range.first + range.last : range.first + " – " + range.last;
+            groups.add(new DepartureGroup(label, departures, headway));
+            if (!departures.isEmpty()) hasDepartures = true;
+        }
+        if (hasDepartures) kind = historical ? Timetable.Kind.HISTORICAL : Timetable.Kind.PREDICTED;
+        else if (interval || !groups.isEmpty()) kind = Timetable.Kind.INTERVAL;
+        return new Timetable(windows, groups, next, kind);
+    }
+
+    private static List<Departure> parseDepartures(JSONObject group) {
+        List<Departure> departures = new ArrayList<>();
+        JSONArray schedules = array(group, "schedules");
+        for (int i = 0; i < schedules.length(); i++) {
+            JSONObject item = schedules.optJSONObject(i);
+            if (item == null) continue;
+            String time = departureTime(field(item, "time"));
+            if (!time.isEmpty()) departures.add(new Departure(time, "", false));
+        }
+        if (departures.isEmpty()) {
+            JSONArray times = array(group, "times");
+            for (int i = 0; i < times.length(); i++) {
+                String time = departureTime(times.optString(i).trim());
+                if (!time.isEmpty()) departures.add(new Departure(time, "", false));
+            }
+        }
+        return departures;
     }
 
     @Override Arrival arrival(String city, Route route, Stop stop) throws IOException, JSONException {

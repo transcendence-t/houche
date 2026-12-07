@@ -45,9 +45,13 @@ import android.widget.Toast;
 
 import com.commute.busboard.FavoritesStore.Favorite;
 import com.commute.busboard.TransitSource.Arrival;
+import com.commute.busboard.TransitSource.Departure;
+import com.commute.busboard.TransitSource.DepartureGroup;
+import com.commute.busboard.TransitSource.OperatingWindow;
 import com.commute.busboard.TransitSource.Route;
 import com.commute.busboard.TransitSource.Stop;
 import com.commute.busboard.TransitSource.StopRoute;
+import com.commute.busboard.TransitSource.Timetable;
 import com.commute.busboard.TransitSource.Vehicle;
 import com.commute.busboard.TransitSources.Provider;
 import com.commute.busboard.TransitSources.Match;
@@ -829,8 +833,11 @@ public final class MainActivity extends Activity {
             addAction(actions, save, false);
             addAction(actions, reminder, true);
             addAction(actions, positions, false);
+            LinearLayout stopsHeader = horizontal();
             stopCount = label("站序", 16, TEXT, true);
-            add(page, stopCount, 15);
+            stopsHeader.addView(stopCount, new LinearLayout.LayoutParams(0, WRAP, 1));
+            addAction(stopsHeader, button("发车时刻表", false, () -> showTimetable(direction)), false);
+            add(page, stopsHeader, 8);
 
             choices = new Choices(page, true);
             choices.retry = this::load;
@@ -1028,6 +1035,72 @@ public final class MainActivity extends Activity {
             String message = lines.isEmpty() ? "暂无车辆位置" : TextUtils.join("\n\n", lines);
             new AlertDialog.Builder(MainActivity.this).setTitle("车辆位置").setMessage(message)
                     .setPositiveButton("关闭", null).show();
+        }
+
+        void showTimetable(String direction) {
+            String header = direction + "\n始发站发车";
+            AlertDialog dialog = new AlertDialog.Builder(MainActivity.this).setTitle(route.name + " · 发车时刻表")
+                    .setMessage(header + "\n\n正在查询…")
+                    .setPositiveButton("关闭", null)
+                    .setNeutralButton("重试", (view, which) -> showTimetable(direction))
+                    .show();
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(View.GONE);
+            Future<?> work = network.submit(() -> {
+                Timetable timetable = null;
+                try {
+                    timetable = sources.get(provider).timetable(city, route);
+                } catch (IOException | JSONException e) {
+                    android.util.Log.w("BusBoard", "Timetable query failed", e);
+                }
+                Timetable result = timetable;
+                main.post(() -> {
+                    if (routePage != this || !dialog.isShowing()) return;
+                    dialog.setMessage(header + "\n\n" + (result == null
+                            ? "时刻表查询失败，请重试。" : timetableText(result)));
+                    if (result == null || result.kind == Timetable.Kind.UNAVAILABLE) {
+                        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(View.VISIBLE);
+                    }
+                });
+            });
+            dialog.setOnDismissListener(view -> work.cancel(true));
+        }
+
+        String timetableText(Timetable timetable) {
+            List<String> sections = new ArrayList<>();
+            if (timetable.windows.size() == 1) {
+                OperatingWindow hours = timetable.windows.get(0);
+                sections.add(TransitSource.combine(hours.first.isEmpty() ? "" : "首班 " + hours.first,
+                        hours.last.isEmpty() ? "" : "末班 " + hours.last));
+            } else if (!timetable.windows.isEmpty()) {
+                List<String> ranges = new ArrayList<>();
+                for (OperatingWindow hours : timetable.windows) {
+                    ranges.add((hours.first.isEmpty() ? "—" : hours.first) + " 至 "
+                            + (hours.last.isEmpty() ? "—" : hours.last));
+                }
+                sections.add("运营时段\n" + TextUtils.join("\n", ranges));
+            }
+            if (!timetable.next.isEmpty()) sections.add("下一班预计 " + timetable.next + " 发车");
+            switch (timetable.kind) {
+                case PLANNED: sections.add("计划发车时间，可能临时调整。"); break;
+                case PREDICTED: sections.add("以下为预计发车时间，仅供参考。"); break;
+                case HISTORICAL: sections.add("以下为历史发车时间，仅供参考。"); break;
+                case INTERVAL: sections.add("此方向按间隔运营，暂无逐班时刻。"); break;
+                case UNPUBLISHED: sections.add("此方向暂无逐班发车时刻。"); break;
+                case UNAVAILABLE: sections.add("逐班时刻查询失败，请重试。"); break;
+            }
+            for (DepartureGroup group : timetable.groups) {
+                List<String> rows = new ArrayList<>();
+                if (!group.title.isEmpty()) rows.add(group.title);
+                if (group.headwayMinutes > 0) rows.add("约 " + group.headwayMinutes + " 分钟一班");
+                List<String> departures = new ArrayList<>();
+                for (Departure trip : group.departures) {
+                    String note = trip.note.isEmpty() ? (trip.cancelled ? "停发" : "") : trip.note;
+                    departures.add(trip.time + (note.isEmpty() ? "" : "（" + note + "）"));
+                }
+                if (!departures.isEmpty()) rows.add(TextUtils.join("　", departures));
+                sections.add(TextUtils.join("\n", rows));
+            }
+            return TextUtils.join("\n\n", sections);
         }
     }
 

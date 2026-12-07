@@ -4,3 +4,5 @@
 /out/
 *.jks
 *.keystore
+/ios/DerivedData/
+xcuserdata/
