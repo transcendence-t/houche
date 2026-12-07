@@ -1,8 +1,0 @@
-/base.apk
-/dist/*
-!/dist/houche.apk
-/out/
-*.jks
-*.keystore
-/ios/DerivedData/
-xcuserdata/
