@@ -89,6 +89,7 @@ public final class MainActivity extends Activity {
     private static final int GO = 0xff087643;
     private static final int GO_TINT = 0xffddf5e7;
     private static final int WARN = 0xff8f5106;
+    private static final int WARN_TINT = 0xffffefd6;
     private static final Pattern ETA_VALUE = Pattern.compile("^(\\d{1,3})\\s*(分钟|站)$");
     private static final long REFRESH_INTERVAL = 30_000L;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -261,7 +262,7 @@ public final class MainActivity extends Activity {
             Card card = new Card(favorite);
             cards.put(favorite, card);
             add(list, card.view, 8);
-            render(card, favorite.snapshot == null ? "" : "上次数据", false);
+            render(card, "查询于", false);
         }
         refresh();
     }
@@ -275,7 +276,7 @@ public final class MainActivity extends Activity {
         refreshButton.setText("刷新中…");
         for (Favorite favorite : favorites) {
             Card card = cards.get(favorite);
-            render(card, favorite.snapshot == null ? "" : "更新中 · 上次数据", false);
+            render(card, "查询于", false);
             homeJobs.add(network.submit(() -> {
                 Arrival arrival = null;
                 try {
@@ -291,12 +292,13 @@ public final class MainActivity extends Activity {
 
     private void finishRefresh(int version, Card card, Arrival result) {
         if (version != refreshVersion) return;
+        card.live = result != null;
         if (result != null) {
             card.favorite.snapshot = result;
             card.favorite.updatedAt = System.currentTimeMillis();
             dirty = true;
         }
-        render(card, result == null ? "更新失败 · 上次数据" : "更新于", result == null);
+        render(card, result == null ? "更新失败 · 查询于" : "查询于", result == null);
         if (--pending == 0) {
             homeJobs.clear();
             saveSnapshots();
@@ -334,7 +336,7 @@ public final class MainActivity extends Activity {
             card.time.setVisibility(View.GONE);
             return;
         }
-        setEta(card.arrival, arrival.headline, status.equals("更新于") && !failed, 20, 16);
+        setPrediction(card.arrival, arrival, favorite.updatedAt, card.live, 20, 16);
         card.detail.setText(arrival.detail);
         card.detail.setVisibility(arrival.detail.isEmpty() ? View.GONE : View.VISIBLE);
         card.time.setVisibility(View.VISIBLE);
@@ -514,8 +516,12 @@ public final class MainActivity extends Activity {
     }
 
     private void showRoute(Provider provider, String city, Route route, Stop selected, Runnable returnTo) {
+        showRoute(provider, city, route, selected, null, returnTo);
+    }
+
+    private void showRoute(Provider provider, String city, Route route, Stop selected, String previousStop, Runnable returnTo) {
         LinearLayout page = setPage(false, returnTo);
-        routePage = new RoutePage(page, provider, city, route, selected);
+        routePage = new RoutePage(page, provider, city, route, selected, previousStop);
         routePage.load();
     }
 
@@ -751,6 +757,7 @@ public final class MainActivity extends Activity {
     }
 
     private final class Card {
+        boolean live;
         final Favorite favorite;
         final LinearLayout view;
         final TextView arrival, detail, time;
@@ -785,25 +792,32 @@ public final class MainActivity extends Activity {
         final Provider provider;
         final String city;
         final Route route;
+        final String previousStop;
         final TextView station, eta, details, updated, stopCount;
-        final Button save, reminder, positions;
+        final Button save, reminder, positions, reverse;
         final Choices choices;
         final Runnable poll = this::refresh;
         List<Stop> stops = Collections.emptyList();
         Stop selected;
         Arrival lastArrival;
         long lastUpdated;
-        Future<?> stopsJob, arrivalJob;
+        Future<?> stopsJob, arrivalJob, reverseJob;
+        boolean live;
         int revision;
 
-        RoutePage(LinearLayout page, Provider provider, String city, Route route, Stop selected) {
+        RoutePage(LinearLayout page, Provider provider, String city, Route route, Stop selected, String previousStop) {
             this.provider = provider;
             this.city = city;
             this.route = route;
             this.selected = selected;
+            this.previousStop = previousStop;
             title(page, route.name, "刷新", this::refresh);
             String direction = route.from.isEmpty() ? route.heading() : route.from + " → " + route.to;
-            add(page, label(direction, 15, MUTED, false), 5);
+            LinearLayout directionRow = horizontal();
+            directionRow.addView(label(direction, 15, MUTED, false), new LinearLayout.LayoutParams(0, WRAP, 1));
+            reverse = button("换向", false, this::reverse);
+            addAction(directionRow, reverse, false);
+            add(page, directionRow, 5);
 
             LinearLayout summary = vertical();
             summary.setPadding(dp(16), dp(13), dp(16), dp(12));
@@ -855,14 +869,18 @@ public final class MainActivity extends Activity {
                         stops = result;
                         stopCount.setText(result.isEmpty() ? "站序" : "站序 · " + result.size() + " 站");
                         Stop match = selected;
-                        for (Stop candidate : stops) {
-                            if (selected == null || candidate.order == selected.order) {
-                                match = candidate;
-                                break;
+                        if (match == null && previousStop != null) {
+                            match = Stop.uniqueNamed(previousStop, stops);
+                        } else {
+                            for (Stop candidate : stops) {
+                                if (selected == null || candidate.order == selected.order) {
+                                    match = candidate;
+                                    break;
+                                }
                             }
                         }
                         if (match == null) {
-                            eta.setText("该方向暂无站点");
+                            eta.setText(stops.isEmpty() ? "该方向暂无站点" : "请在下方选择上车站");
                             renderStops();
                         } else {
                             select(match);
@@ -881,14 +899,54 @@ public final class MainActivity extends Activity {
             });
         }
 
+        void reverse() {
+            reverse.setEnabled(false);
+            reverse.setText("查询中…");
+            Runnable returnTo = back;
+            reverseJob = network.submit(() -> {
+                List<Route> matches = null;
+                try {
+                    matches = route.reverseCandidates(sources.get(provider).routes(city, route.name));
+                } catch (IOException | JSONException e) {
+                    android.util.Log.w("BusBoard", "Reverse direction query failed", e);
+                }
+                List<Route> result = matches;
+                main.post(() -> {
+                    if (routePage != this) return;
+                    reverse.setEnabled(true);
+                    reverse.setText("换向");
+                    if (result == null || result.isEmpty()) {
+                        String message = result == null ? "换向查询失败，请重试。" : "未找到该线路的反向线路。";
+                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String stopName = selected == null ? "" : selected.name;
+                    if (result.size() == 1) {
+                        showRoute(provider, city, result.get(0), null, stopName, returnTo);
+                    } else {
+                        String[] headings = new String[result.size()];
+                        for (int i = 0; i < headings.length; i++) {
+                            Route option = result.get(i);
+                            headings[i] = option.from.isEmpty() ? option.heading() : option.from + " → " + option.to;
+                        }
+                        new AlertDialog.Builder(MainActivity.this).setTitle("选择反向线路")
+                                .setItems(headings, (dialog, index) ->
+                                        showRoute(provider, city, result.get(index), null, stopName, returnTo))
+                                .setNegativeButton("取消", null).show();
+                    }
+                });
+            });
+        }
+
         void select(Stop stop) {
             stopPolling();
             selected = stop;
             Favorite cached = findFavorite(target());
             lastArrival = cached == null ? null : cached.snapshot;
             lastUpdated = cached == null ? 0 : cached.updatedAt;
+            live = false;
             station.setText(stop.name);
-            renderArrival(lastArrival == null ? "正在查询…" : "上次数据", false);
+            renderArrival(lastArrival == null ? "正在查询…" : "查询于");
             updateActions();
             renderStops();
             refresh();
@@ -896,6 +954,12 @@ public final class MainActivity extends Activity {
 
         void refresh() {
             if (!foreground || selected == null || (arrivalJob != null && !arrivalJob.isDone())) return;
+            if (live && Arrival.expired(lastUpdated, System.currentTimeMillis())) {
+                live = false;
+                renderArrival("查询于");
+                updateActions();
+                renderStops();
+            }
             main.removeCallbacks(poll);
             int version = ++revision;
             Stop stop = selected;
@@ -909,6 +973,7 @@ public final class MainActivity extends Activity {
                 Arrival result = arrival;
                 main.post(() -> {
                     if (routePage != this || version != revision) return;
+                    live = result != null;
                     long time = System.currentTimeMillis();
                     if (result != null) {
                         lastArrival = result;
@@ -921,7 +986,7 @@ public final class MainActivity extends Activity {
                             ArrivalWidget.render(MainActivity.this);
                         }
                     }
-                    renderArrival(result == null ? (lastArrival == null ? "刷新失败" : "刷新失败 · 上次数据") : "更新于", result != null);
+                    renderArrival(result == null ? (lastArrival == null ? "刷新失败" : "刷新失败 · 查询于") : "查询于");
                     updateActions();
                     if (!stops.isEmpty()) renderStops();
                     if (foreground) main.postDelayed(poll, REFRESH_INTERVAL);
@@ -939,10 +1004,12 @@ public final class MainActivity extends Activity {
         void close() {
             stopPolling();
             if (stopsJob != null) stopsJob.cancel(true);
+            if (reverseJob != null) reverseJob.cancel(true);
         }
 
-        void renderArrival(String status, boolean fresh) {
-            setEta(eta, lastArrival == null ? status : lastArrival.headline, fresh, 38, 26);
+        void renderArrival(String status) {
+            if (lastArrival == null) setEta(eta, status, false, 38, 26);
+            else setPrediction(eta, lastArrival, lastUpdated, live, 38, 26);
             String detail = lastArrival == null ? "" : lastArrival.detail;
             details.setText(detail);
             details.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
@@ -958,7 +1025,7 @@ public final class MainActivity extends Activity {
         void renderStops() {
             List<Choice> rows = new ArrayList<>();
             VehicleTimeline timeline = new VehicleTimeline(stops,
-                    lastArrival == null ? Collections.emptyList() : lastArrival.vehicles);
+                    live && lastArrival != null ? lastArrival.vehicles : Collections.emptyList());
             for (int i = 0; i < stops.size(); i++) {
                 Stop stop = stops.get(i);
                 boolean active = selected != null && stop.order == selected.order;
@@ -982,12 +1049,12 @@ public final class MainActivity extends Activity {
             Favorite saved = hasStop ? findFavorite(target()) : null;
             save.setEnabled(hasStop);
             reminder.setEnabled(hasStop);
-            positions.setEnabled(lastArrival != null);
+            positions.setEnabled(live && lastArrival != null);
             save.setText(saved == null ? "收藏" : "已收藏");
             save.setContentDescription(saved == null ? "收藏本站" : "已收藏，打开收藏设置");
             setButtonIcon(save, saved == null ? R.drawable.ui_star : R.drawable.ui_star_filled, false);
             reminder.setText(hasStop && ArrivalReminder.isTracking(target().key()) ? "取消提醒" : "到站提醒");
-            int count = lastArrival == null ? 0 : lastArrival.vehicles.size();
+            int count = !live || lastArrival == null ? 0 : lastArrival.vehicles.size();
             positions.setText(count == 0 ? "车辆位置" : "车辆位置 " + count);
         }
 
@@ -1038,9 +1105,20 @@ public final class MainActivity extends Activity {
         }
 
         void showTimetable(String direction) {
-            String header = direction + "\n始发站发车";
+            ScrollView scroll = new ScrollView(MainActivity.this);
+            scroll.setBackgroundColor(BACKGROUND);
+            LinearLayout content = vertical();
+            content.setPadding(dp(16), dp(12), dp(16), dp(16));
+            scroll.addView(content);
+            LinearLayout heading = timetableCard(TINT, 0);
+            heading.addView(label(direction, 17, INK_BLUE, true));
+            add(heading, label("始发站发车", 13, INK_BLUE, false), 4);
+            content.addView(heading);
+            LinearLayout results = vertical();
+            add(content, results, 10);
+            results.addView(label("正在查询…", 14, MUTED, false));
             AlertDialog dialog = new AlertDialog.Builder(MainActivity.this).setTitle(route.name + " · 发车时刻表")
-                    .setMessage(header + "\n\n正在查询…")
+                    .setView(scroll)
                     .setPositiveButton("关闭", null)
                     .setNeutralButton("重试", (view, which) -> showTimetable(direction))
                     .show();
@@ -1055,8 +1133,9 @@ public final class MainActivity extends Activity {
                 Timetable result = timetable;
                 main.post(() -> {
                     if (routePage != this || !dialog.isShowing()) return;
-                    dialog.setMessage(header + "\n\n" + (result == null
-                            ? "时刻表查询失败，请重试。" : timetableText(result)));
+                    results.removeAllViews();
+                    if (result == null) results.addView(label("时刻表查询失败，请重试。", 14, WARN, true));
+                    else renderTimetable(results, result);
                     if (result == null || result.kind == Timetable.Kind.UNAVAILABLE) {
                         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(View.VISIBLE);
                     }
@@ -1065,45 +1144,79 @@ public final class MainActivity extends Activity {
             dialog.setOnDismissListener(view -> work.cancel(true));
         }
 
-        String timetableText(Timetable timetable) {
-            List<String> sections = new ArrayList<>();
+        void renderTimetable(LinearLayout content, Timetable timetable) {
             if (timetable.windows.size() == 1) {
                 OperatingWindow hours = timetable.windows.get(0);
-                sections.add(TransitSource.combine(hours.first.isEmpty() ? "" : "首班 " + hours.first,
-                        hours.last.isEmpty() ? "" : "末班 " + hours.last));
+                LinearLayout times = horizontal();
+                if (!hours.first.isEmpty()) addAction(times, timetableTime("首班", hours.first, TINT, INK_BLUE), true);
+                if (!hours.last.isEmpty()) addAction(times, timetableTime("末班", hours.last, TINT, INK_BLUE), true);
+                if (times.getChildCount() > 0) content.addView(times);
             } else if (!timetable.windows.isEmpty()) {
-                List<String> ranges = new ArrayList<>();
+                LinearLayout windows = timetableCard(SURFACE, BORDER);
+                windows.addView(label("运营时段", 14, INK_BLUE, true));
                 for (OperatingWindow hours : timetable.windows) {
-                    ranges.add((hours.first.isEmpty() ? "—" : hours.first) + " 至 "
-                            + (hours.last.isEmpty() ? "—" : hours.last));
+                    add(windows, label((hours.first.isEmpty() ? "—" : hours.first) + " 至 "
+                            + (hours.last.isEmpty() ? "—" : hours.last), 16, TEXT, true), 5);
                 }
-                sections.add("运营时段\n" + TextUtils.join("\n", ranges));
+                content.addView(windows);
             }
-            if (!timetable.next.isEmpty()) sections.add("下一班预计 " + timetable.next + " 发车");
+            if (!timetable.next.isEmpty()) {
+                add(content, timetableTime("下一班预计发车", timetable.next, GO_TINT, GO), 8);
+            }
+            String notice;
             switch (timetable.kind) {
-                case PLANNED: sections.add("计划发车时间，可能临时调整。"); break;
-                case PREDICTED: sections.add("以下为预计发车时间，仅供参考。"); break;
-                case HISTORICAL: sections.add("以下为历史发车时间，仅供参考。"); break;
-                case INTERVAL: sections.add("此方向按间隔运营，暂无逐班时刻。"); break;
-                case UNPUBLISHED: sections.add("此方向暂无逐班发车时刻。"); break;
-                case UNAVAILABLE: sections.add("逐班时刻查询失败，请重试。"); break;
+                case PLANNED: notice = "计划发车时间，可能临时调整。"; break;
+                case PREDICTED: notice = "以下为预计发车时间，仅供参考。"; break;
+                case HISTORICAL: notice = "以下为历史发车时间，仅供参考。"; break;
+                case INTERVAL: notice = "此方向按间隔运营，暂无逐班时刻。"; break;
+                case UNAVAILABLE: notice = "逐班时刻查询失败，请重试。"; break;
+                default: notice = "此方向暂无逐班发车时刻。";
             }
+            boolean warning = timetable.kind == Timetable.Kind.HISTORICAL || timetable.kind == Timetable.Kind.UNAVAILABLE;
+            LinearLayout noteCard = timetableCard(warning ? WARN_TINT : QUIET, 0);
+            noteCard.addView(label(notice, 14, warning ? WARN : MUTED, false));
+            add(content, noteCard, 8);
             for (DepartureGroup group : timetable.groups) {
-                List<String> rows = new ArrayList<>();
-                if (!group.title.isEmpty()) rows.add(group.title);
-                if (group.headwayMinutes > 0) rows.add("约 " + group.headwayMinutes + " 分钟一班");
-                List<String> departures = new ArrayList<>();
+                LinearLayout groupCard = timetableCard(SURFACE, BORDER);
+                if (!group.title.isEmpty()) groupCard.addView(label(group.title, 15, INK_BLUE, true));
+                if (group.headwayMinutes > 0) {
+                    add(groupCard, label("约 " + group.headwayMinutes + " 分钟一班", 14, MUTED, false), 4);
+                }
                 for (Departure trip : group.departures) {
                     String note = trip.note;
                     if (trip.cancelled && !note.contains("停发") && !note.contains("取消")) {
                         note = TransitSource.combine("停发", note);
                     }
-                    departures.add(trip.time + (note.isEmpty() ? "" : "（" + note + "）"));
+                    LinearLayout row = horizontal();
+                    row.setPaddingRelative(0, dp(3), 0, dp(3));
+                    TextView time = badge(trip.time);
+                    if (trip.cancelled) {
+                        time.setPaintFlags(time.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+                        time.setTextColor(WARN);
+                        time.setBackground(shape(WARN_TINT, 0, 10));
+                    }
+                    addAction(row, time, false);
+                    if (!note.isEmpty()) addAction(row, label(note, 14, trip.cancelled ? WARN : MUTED, false), true);
+                    add(groupCard, row, 4);
                 }
-                if (!departures.isEmpty()) rows.add(TextUtils.join("　", departures));
-                sections.add(TextUtils.join("\n", rows));
+                add(content, groupCard, 8);
             }
-            return TextUtils.join("\n\n", sections);
+        }
+
+        LinearLayout timetableCard(int color, int border) {
+            LinearLayout card = vertical();
+            card.setPadding(dp(14), dp(10), dp(14), dp(10));
+            card.setBackground(panel(color, border));
+            return card;
+        }
+
+        LinearLayout timetableTime(String name, String time, int background, int color) {
+            LinearLayout card = timetableCard(background, 0);
+            card.addView(label(name, 13, color, true));
+            TextView value = label(time, 25, color, true);
+            value.setFontFeatureSettings("tnum");
+            add(card, value, 2);
+            return card;
         }
     }
 
@@ -1476,6 +1589,16 @@ public final class MainActivity extends Activity {
             else if (text.contains("等待") || text.contains("暂无") || text.contains("未开通")) color = MUTED;
         }
         view.setTextColor(color);
+    }
+
+    private void setPrediction(TextView view, Arrival arrival, long time, boolean live, int numberSize, int otherSize) {
+        if (live && !Arrival.expired(time, System.currentTimeMillis())) {
+            setEta(view, arrival.headline, true, numberSize, otherSize);
+        } else {
+            view.setTextSize(Math.min(otherSize, 18));
+            view.setText("旧预报 · " + arrival.headline);
+            view.setTextColor(WARN);
+        }
     }
 
     private int dp(float value) {

@@ -69,15 +69,18 @@ public final class ArrivalWidget extends AppWidgetProvider {
             long time = Math.max(target.updatedAt, cachedTime);
             String eta = cachedTime > target.updatedAt ? cache.getString("eta", "")
                     : target.snapshot == null ? "等待查询" : target.snapshot.headline;
+            boolean failed = matches && cache.getLong("failed", 0) > time;
+            boolean old = time > 0 && (failed || Arrival.expired(time, System.currentTimeMillis()));
             views.setTextViewText(R.id.widget_route, target.route.name + " · " + target.stop.name);
-            views.setTextViewText(R.id.widget_eta, eta);
+            views.setTextViewText(R.id.widget_eta, old ? "旧预报 · " + eta : eta);
+            views.setTextColor(R.id.widget_eta, old ? 0xff8f5106 : 0xff0a2a6b);
             String stamp = "";
             if (time > 0) {
                 Date date = new Date(time);
-                stamp = "查询于 " + (DateUtils.isToday(time) ? "" : DateFormat.getDateFormat(context).format(date) + " ")
+                stamp = "上次查询 " + (DateUtils.isToday(time) ? "" : DateFormat.getDateFormat(context).format(date) + " ")
                         + DateFormat.getTimeFormat(context).format(date);
             }
-            if (matches && cache.getLong("failed", 0) > time) stamp = stamp.isEmpty() ? "更新失败" : "更新失败 · " + stamp;
+            if (failed) stamp = stamp.isEmpty() ? "更新失败" : "更新失败 · " + stamp;
             views.setTextViewText(R.id.widget_status, stamp);
         }
         views.setOnClickPendingIntent(R.id.widget_body, PendingIntent.getActivity(context, 15, open,

@@ -46,8 +46,11 @@ try {
     Run $java '-jar' (Join-Path $tools 'lib/apksigner.jar') 'verify' '--verbose' 'houche.apk'
     $dist = Join-Path $project 'dist'
     New-Item -ItemType Directory -Path $dist -Force | Out-Null
-    Copy-Item -LiteralPath 'houche.apk' -Destination (Join-Path $dist 'houche.apk')
-    Get-Item -LiteralPath (Join-Path $dist 'houche.apk') | Select-Object FullName, Length
+    $manifest = [xml](Get-Content -Raw -Encoding UTF8 -LiteralPath 'AndroidManifest.xml')
+    $version = $manifest.DocumentElement.GetAttribute('versionName', 'http://schemas.android.com/apk/res/android')
+    $output = Join-Path $dist "houche-android-$version.apk"
+    Copy-Item -LiteralPath 'houche.apk' -Destination $output
+    Get-Item -LiteralPath $output | Select-Object FullName, Length
 } finally {
     Pop-Location
     $resolved = (Resolve-Path -LiteralPath $stage).Path

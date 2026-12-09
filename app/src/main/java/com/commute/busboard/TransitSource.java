@@ -10,9 +10,12 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 abstract class TransitSource {
@@ -48,6 +51,24 @@ abstract class TransitSource {
         String heading() {
             return to.isEmpty() ? "方向 " + direction : "开往 " + to;
         }
+
+        List<Route> reverseCandidates(List<Route> routes) {
+            List<Route> opposite = new ArrayList<>();
+            List<Route> swapped = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            String key = searchKey(name);
+            for (Route other : routes) {
+                if ((id.equals(other.id) && direction.equals(other.direction)) || !key.equals(searchKey(other.name))
+                        || !seen.add(other.id + "\n" + other.direction)) continue;
+                if (!from.isEmpty() && !to.isEmpty() && !from.equals(to)
+                        && from.equals(other.to) && to.equals(other.from)) {
+                    swapped.add(other);
+                } else if (!direction.isEmpty() && !other.direction.isEmpty() && !direction.equals(other.direction)) {
+                    opposite.add(other);
+                }
+            }
+            return swapped.isEmpty() ? opposite : swapped;
+        }
     }
 
     static final class Stop {
@@ -67,6 +88,18 @@ abstract class TransitSource {
             this.lat = lat;
             this.lon = lon;
             this.meters = meters;
+        }
+
+        static Stop uniqueNamed(String name, List<Stop> stops) {
+            if (name.isEmpty()) return null;
+            String key = searchKey(name);
+            Stop match = null;
+            for (Stop stop : stops) {
+                if (!searchKey(stop.name).equals(key)) continue;
+                if (match != null) return null;
+                match = stop;
+            }
+            return match;
         }
     }
 
@@ -158,6 +191,11 @@ abstract class TransitSource {
     }
 
     static final class Arrival {
+        static final long VALID_FOR = 120_000L;
+
+        static boolean expired(long queried, long now) {
+            return queried <= 0 || now < queried || now - queried >= VALID_FOR;
+        }
         final String headline, detail;
         final int seconds;
         final boolean approaching;

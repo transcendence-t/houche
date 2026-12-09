@@ -45,3 +45,30 @@ jobs:
             ${{ runner.temp }}/houche-ios-simulator.zip
             ${{ runner.temp }}/houche-home.png
           retention-days: 7
+
+  device:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and package an unsigned iPhone IPA
+        run: |
+          xcodebuild -project ios/Houche.xcodeproj -scheme Houche -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/houche-device" \
+            CODE_SIGNING_ALLOWED=NO build -quiet
+          app="$RUNNER_TEMP/houche-device/Build/Products/Release-iphoneos/Houche.app"
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")
+          test -f "$app/cities.txt"
+          test -f "$app/chelaile-cities.tsv"
+          xcrun lipo -verify_arch arm64 "$app/Houche"
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          ditto "$app" "$RUNNER_TEMP/package/Payload/Houche.app"
+          cd "$RUNNER_TEMP/package"
+          /usr/bin/zip -qr "$RUNNER_TEMP/houche-ios-$version-unsigned.ipa" Payload
+          /usr/bin/unzip -tq "$RUNNER_TEMP/houche-ios-$version-unsigned.ipa"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: houche-ios-device
+          path: ${{ runner.temp }}/houche-ios-*-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

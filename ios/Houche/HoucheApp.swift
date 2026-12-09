@@ -54,6 +54,7 @@ final class TransitStore: ObservableObject {
     let client = TransitClient()
 
     @Published private(set) var favorites: [Favorite] = []
+    @Published private var lastAttempt: [String: (date: Date, live: Bool)] = [:]
     @Published private(set) var trackingID: String?
     @Published var notice: ReminderNotice?
     private var tracking: (target: BoardingStop, expires: Date)?
@@ -75,17 +76,21 @@ final class TransitStore: ObservableObject {
         favorites.first { $0.id == target.id }
     }
 
-    func toggleFavorite(_ target: BoardingStop, latest: Arrival?, checkedAt: Date?) {
+    func isLive(_ favorite: Favorite) -> Bool { lastAttempt[favorite.id]?.live == true }
+
+    func toggleFavorite(_ target: BoardingStop, latest: Arrival?, checkedAt: Date?, live: Bool) {
         if favorite(for: target) != nil {
             removeFavorite(id: target.id)
         } else {
             favorites.insert(Favorite(target: target, latest: latest, checkedAt: checkedAt), at: 0)
+            if let checkedAt { lastAttempt[target.id] = (checkedAt, live) }
             save()
         }
     }
 
     func removeFavorite(id: String) {
         favorites.removeAll { $0.id == id }
+        lastAttempt.removeValue(forKey: id)
         save()
     }
 
@@ -94,7 +99,15 @@ final class TransitStore: ObservableObject {
         if let previous = favorites[index].checkedAt, previous > time { return }
         favorites[index].latest = arrival
         favorites[index].checkedAt = time
+        if lastAttempt[target.id].map({ $0.date <= time }) ?? true {
+            lastAttempt[target.id] = (time, true)
+        }
         save()
+    }
+
+    func recordFailure(for target: BoardingStop, at time: Date) {
+        guard favorite(for: target) != nil, lastAttempt[target.id].map({ $0.date <= time }) ?? true else { return }
+        lastAttempt[target.id] = (time, false)
     }
 
     func refreshFavorites() async {
@@ -105,9 +118,12 @@ final class TransitStore: ObservableObject {
             if Task.isCancelled { return }
             let target = favorite.target
             let requestedAt = Date()
-            if let arrival = try? await client.arrival(city: target.city, route: target.route, stop: target.stop),
-               !Task.isCancelled {
+            do {
+                let arrival = try await client.arrival(city: target.city, route: target.route, stop: target.stop)
+                guard !Task.isCancelled else { return }
                 record(arrival, for: target, at: requestedAt)
+            } catch {
+                if !Task.isCancelled { recordFailure(for: target, at: requestedAt) }
             }
         }
     }
@@ -143,6 +159,29 @@ final class TransitStore: ObservableObject {
     private func save() {
         if let data = try? JSONEncoder().encode(favorites) {
             defaults.set(data, forKey: Self.favoritesKey)
+        }
+    }
+}
+
+struct PredictionLabel: View {
+    let headline: String
+    let checkedAt: Date?
+    let live: Bool
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 10)) { context in
+            let old = PredictionFreshness.isOld(checkedAt: checkedAt, live: live, now: context.date)
+            VStack(alignment: .leading, spacing: 3) {
+                if old {
+                    Label("旧预报", systemImage: "clock.arrow.circlepath")
+                        .font(.caption.bold())
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.orange.opacity(0.20), in: Capsule())
+                }
+                Text(headline).foregroundStyle(old ? Color.secondary : Color.accentColor)
+            }
         }
     }
 }

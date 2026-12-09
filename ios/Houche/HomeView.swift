@@ -33,14 +33,18 @@ struct HomeView: View {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(target.route.name).font(.headline)
                                 Spacer()
-                                Text(favorite.latest?.headline ?? "等待查询")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.accentColor)
+                                if let latest = favorite.latest {
+                                    PredictionLabel(headline: latest.headline, checkedAt: favorite.checkedAt,
+                                                    live: store.isLive(favorite))
+                                        .font(.subheadline.weight(.semibold))
+                                } else {
+                                    Text("等待查询").font(.subheadline)
+                                }
                             }
                             Text(target.stop.name).font(.subheadline)
                             Text(target.route.heading).font(.footnote).foregroundStyle(.secondary)
                             if let checked = favorite.checkedAt {
-                                Text("\(target.city) · 查询于 \(checked.formatted(date: .omitted, time: .shortened))")
+                                Text("\(target.city) · 更新于 \(checked.formatted(date: Calendar.current.isDateInToday(checked) ? .omitted : .abbreviated, time: .shortened))")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                         }

@@ -39,7 +39,26 @@ public final class TransitTest {
         equal(true, TransitSource.ArrivalRules.isEtaImminent(45));
         equal(false, TransitSource.ArrivalRules.isEtaImminent(46));
         timetableContracts();
+        reverseDirectionContracts();
         System.out.println("Transit models, arrival rules and timetables passed");
+    }
+
+    private static void reverseDirectionContracts() {
+        var outbound = new TransitSource.Route("K3", "0", "甲站", "乙站");
+        var branch = new TransitSource.Route("K3", "1", "丙站", "甲站", "branch");
+        var inbound = new TransitSource.Route("ｋ３", "1", "乙站", "甲站");
+        equal(java.util.Arrays.asList(inbound),
+                outbound.reverseCandidates(java.util.Arrays.asList(outbound, branch, inbound, inbound)));
+        equal(java.util.Collections.emptyList(),
+                outbound.reverseCandidates(java.util.Arrays.asList(outbound)));
+        var newStop = new TransitSource.Stop("中途站", 8);
+        equal(newStop, TransitSource.Stop.uniqueNamed("中途站",
+                java.util.Arrays.asList(newStop, new TransitSource.Stop("别站", 3))));
+        equal(null, TransitSource.Stop.uniqueNamed("中途站",
+                java.util.Arrays.asList(new TransitSource.Stop("中途站", 3), newStop)));
+        equal(false, TransitSource.Arrival.expired(1_000_000L, 1_119_999L));
+        equal(true, TransitSource.Arrival.expired(1_000_000L, 1_120_000L));
+        equal(true, TransitSource.Arrival.expired(1_000_000L, 999_999L));
     }
 
     private static void timetableContracts() throws Exception {
@@ -90,6 +109,6 @@ public final class TransitTest {
     }
 
     private static void equal(Object expected, Object actual) {
-        if (!expected.equals(actual)) throw new AssertionError("Expected " + expected + ", got " + actual);
+        if (!java.util.Objects.equals(expected, actual)) throw new AssertionError("Expected " + expected + ", got " + actual);
     }
 }
