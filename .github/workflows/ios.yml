@@ -60,7 +60,7 @@ jobs:
           version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")
           test -f "$app/cities.txt"
           test -f "$app/chelaile-cities.tsv"
-          xcrun lipo -verify_arch arm64 "$app/Houche"
+          xcrun lipo -archs "$app/Houche" | grep -qw arm64
           mkdir -p "$RUNNER_TEMP/package/Payload"
           ditto "$app" "$RUNNER_TEMP/package/Payload/Houche.app"
           cd "$RUNNER_TEMP/package"

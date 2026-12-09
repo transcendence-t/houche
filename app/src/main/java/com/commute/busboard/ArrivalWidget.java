@@ -72,7 +72,8 @@ public final class ArrivalWidget extends AppWidgetProvider {
             boolean failed = matches && cache.getLong("failed", 0) > time;
             boolean old = time > 0 && (failed || Arrival.expired(time, System.currentTimeMillis()));
             views.setTextViewText(R.id.widget_route, target.route.name + " · " + target.stop.name);
-            views.setTextViewText(R.id.widget_eta, old ? "旧预报 · " + eta : eta);
+            String headline = time <= 0 ? eta : (old ? "旧预报 · " : "上次 · ") + eta;
+            views.setTextViewText(R.id.widget_eta, headline);
             views.setTextColor(R.id.widget_eta, old ? 0xff8f5106 : 0xff0a2a6b);
             String stamp = "";
             if (time > 0) {
