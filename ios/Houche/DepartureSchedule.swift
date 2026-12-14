@@ -19,6 +19,19 @@ struct DepartureSchedule {
         var title: String
         var rows: [Row]
         var interval: String? = nil
+
+        // Keep notes in sequence, with a separate grid for each run of plain times.
+        var displayRows: [[Row]] {
+            var result: [[Row]] = []
+            for row in rows {
+                if row.note == nil, let last = result.last?.first, last.note == nil {
+                    result[result.count - 1].append(row)
+                } else {
+                    result.append([row])
+                }
+            }
+            return result
+        }
     }
 
     struct Row {

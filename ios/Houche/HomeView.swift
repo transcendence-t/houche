@@ -12,11 +12,15 @@ struct HomeView: View {
                     SearchView(city: city)
                 } label: {
                     Label("搜索线路或公交站", systemImage: "magnifyingglass")
+                        .font(.headline)
+                        .padding(.vertical, 4)
                 }
                 NavigationLink {
                     NearbyView(city: city)
                 } label: {
                     Label("附近站点", systemImage: "location")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
             Section("我的收藏") {
@@ -29,26 +33,34 @@ struct HomeView: View {
                     NavigationLink {
                         RouteDetailView(city: target.city, route: target.route, boarding: target.stop)
                     } label: {
-                        VStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(target.route.name).font(.headline)
-                                Spacer()
+                                Text(target.stop.name).font(.subheadline.weight(.medium))
+                                Spacer(minLength: 4)
                                 if let latest = favorite.latest {
                                     PredictionLabel(headline: latest.headline, checkedAt: favorite.checkedAt,
                                                     live: store.isLive(favorite))
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(.title3.bold().monospacedDigit())
+                                        .layoutPriority(1)
                                 } else {
                                     Text("等待查询").font(.subheadline)
                                 }
                             }
-                            Text(target.stop.name).font(.subheadline)
-                            Text(target.route.heading).font(.footnote).foregroundStyle(.secondary)
+                            HStack(alignment: .top) {
+                                Text(target.route.heading)
+                                Spacer()
+                                if let detail = favorite.latest?.detail, !detail.isEmpty {
+                                    Text(detail).multilineTextAlignment(.trailing)
+                                }
+                            }
+                            .font(.subheadline).foregroundStyle(.secondary)
                             if let checked = favorite.checkedAt {
                                 Text("\(target.city) · 更新于 \(checked.formatted(date: Calendar.current.isDateInToday(checked) ? .omitted : .abbreviated, time: .shortened))")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 2)
                     }
                     .swipeActions {
                         Button("取消收藏", role: .destructive) {
@@ -164,9 +176,10 @@ private struct SearchView: View {
         }
         .navigationTitle("搜索")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { editing = request == nil && keyword.isEmpty }
         .onChange(of: mode) { _ in submit() }
         .task(id: request) {
-            if let request { await load(request) }
+            if loading, let request { await load(request) }
         }
     }
 
@@ -243,7 +256,7 @@ private struct NearbyView: View {
         }
         .onDisappear { locator.cancel() }
         .task(id: locator.location) {
-            if let location = locator.location { await load(location) }
+            if busy, let location = locator.location { await load(location) }
         }
     }
 
@@ -346,23 +359,45 @@ private struct StationBoardView: View {
                 if loading {
                     ProgressView("正在查询途经线路…")
                 } else if failed {
-                    QueryMessage(text: "查询失败，请下拉重试。")
+                    Text(lines.isEmpty ? "查询失败，请下拉重试。" : "刷新失败，以下为旧预报。请下拉重试。")
+                        .font(.subheadline).foregroundStyle(.orange)
                 } else if lines.isEmpty {
                     QueryMessage(text: "暂无途经线路")
                 }
-                ForEach(lines) { line in
-                    NavigationLink {
-                        RouteDetailView(city: city, route: line.route, boarding: line.stop)
-                    } label: {
-                        RouteLabel(route: line.route, secondary: line.preview)
+            } header: { Text(city) }
+            ForEach(groups, id: \.name) { group in
+                Section {
+                    ForEach(group.lines) { line in
+                        NavigationLink {
+                            RouteDetailView(city: city, route: line.route, boarding: line.stop)
+                        } label: {
+                            HStack {
+                                RouteLabel(route: line.route)
+                                Spacer()
+                                let preview = line.preview.isEmpty ? "暂无到站预报" : line.preview
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    if failed { Text("旧预报").font(.caption).foregroundStyle(.orange) }
+                                    Text(preview)
+                                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(failed ? Color.secondary : PredictionLabel.color(for: preview))
+                                        .multilineTextAlignment(.trailing)
+                                }
+                            }
+                        }
                     }
                 }
-            } header: { Text(city) }
+            }
         }
         .navigationTitle(stop.name)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
+    }
+
+    private var groups: [(name: String, lines: [StopRoute])] {
+        let grouped = Dictionary(grouping: lines) { $0.route.name }
+        return grouped.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .map { ($0, grouped[$0] ?? []) }
     }
 
     private func load() async {
@@ -381,13 +416,11 @@ private struct StationBoardView: View {
 
 private struct RouteLabel: View {
     let route: Route
-    var secondary = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(route.name).font(.headline)
             Text(route.heading).font(.subheadline).foregroundStyle(.secondary)
-            if !secondary.isEmpty { Text(secondary).font(.footnote).foregroundStyle(Color.accentColor) }
         }
         .padding(.vertical, 4)
     }

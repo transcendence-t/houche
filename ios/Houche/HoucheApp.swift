@@ -168,6 +168,15 @@ struct PredictionLabel: View {
     let checkedAt: Date?
     let live: Bool
 
+    static func color(for text: String) -> Color {
+        let value = text.prefix { !$0.isNewline }.replacingOccurrences(of: " ", with: "")
+        if value.contains("即将到站") || value.contains("已到站") || value.contains("小于1分钟")
+            || ["1分钟", "2分钟", "3分钟", "1站"].contains(value) { return .green }
+        if value.contains("停运") || value.contains("末班") || value.contains("运营时间") { return .orange }
+        if value.contains("等待") || value.contains("暂无") || value.contains("未开通") { return .secondary }
+        return .primary
+    }
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 10)) { context in
             let old = PredictionFreshness.isOld(checkedAt: checkedAt, live: live, now: context.date)
@@ -180,7 +189,7 @@ struct PredictionLabel: View {
                         .padding(.vertical, 3)
                         .background(.orange.opacity(0.20), in: Capsule())
                 }
-                Text(headline).foregroundStyle(old ? Color.secondary : Color.accentColor)
+                Text(headline).foregroundStyle(old ? Color.secondary : Self.color(for: headline))
             }
         }
     }

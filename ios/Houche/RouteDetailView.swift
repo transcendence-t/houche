@@ -29,6 +29,10 @@ private struct RouteDirectionView: View {
     let reverseTo: (Route, String) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var store: TransitStore
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var pinSummary: Bool { verticalSize != .compact && !typeSize.isAccessibilitySize }
     @State private var stops: [Stop] = []
     @State private var selected: Stop?
     @State private var loadingStops = true
@@ -59,6 +63,25 @@ private struct RouteDirectionView: View {
     }
 
     var body: some View {
+        ScrollViewReader { reader in
+            routeList
+                .onChange(of: selected) { stop in
+                    if stop != nil && !pinSummary { reader.scrollTo("arrival", anchor: .top) }
+                }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if pinSummary, let stop = selected {
+                arrivalSummary(stop)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial)
+            }
+        }
+        .navigationTitle(route.name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var routeList: some View {
         List {
             Section {
                 HStack {
@@ -77,13 +100,11 @@ private struct RouteDirectionView: View {
                     Text(reverseMessage).font(.footnote).foregroundStyle(.secondary)
                 }
                 if let stop = selected {
-                    arrivalSummary(stop)
-                } else {
-                    Text("请选择上车站").foregroundStyle(.secondary)
+                    if !pinSummary { arrivalSummary(stop).id("arrival") }
+                    boardingActions(stop)
+                } else if !loadingStops && !stops.isEmpty {
+                    Text("请在下方选择上车站").foregroundStyle(.secondary)
                 }
-            } header: { Text(city) }
-
-            Section {
                 NavigationLink {
                     TimetableView(city: city, route: route)
                 } label: {
@@ -96,22 +117,7 @@ private struct RouteDirectionView: View {
                         Label("车辆位置（\(liveVehicles.count)）", systemImage: "bus")
                     }
                 }
-                if let stop = selected {
-                    let target = BoardingStop(city: city, route: route, stop: stop)
-                    let favorite = store.favorite(for: target) != nil
-                    Button {
-                        store.toggleFavorite(target, latest: arrival, checkedAt: checkedAt, live: arrivalIsLive)
-                    } label: {
-                        Label(favorite ? "取消收藏" : "收藏本站", systemImage: favorite ? "star.fill" : "star")
-                    }
-                    let tracking = store.trackingID == target.id
-                    Button {
-                        store.toggleReminder(target)
-                    } label: {
-                        Label(tracking ? "取消到站提醒" : "开启前台到站提醒", systemImage: tracking ? "bell.slash" : "bell")
-                    }
-                }
-            }
+            } header: { Text(city) }
 
             Section("站序") {
                 if loadingStops {
@@ -123,17 +129,17 @@ private struct RouteDirectionView: View {
                 }
                 ForEach(stops, id: \.order) { stop in
                     let count = liveVehicles.filter { $0.order == stop.order && !$0.arrived }.count
-                    if count > 0, stop.order != stops.first?.order {
-                        Label("\(count) 辆车驶向\(stop.name)", systemImage: "bus")
-                            .foregroundStyle(.green)
-                            .font(.footnote)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if count > 0, stop.order != stops.first?.order {
+                            Label("\(count) 辆车驶向\(stop.name)", systemImage: "bus")
+                                .foregroundStyle(.green)
+                                .font(.footnote)
+                        }
+                        stopRow(stop)
                     }
-                    stopRow(stop)
                 }
             }
         }
-        .navigationTitle(route.name)
-        .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("选择反向线路", isPresented: $choosingReverse, titleVisibility: .visible) {
             ForEach(reverseOptions, id: \.self) { option in
                 Button(option.from.isEmpty ? option.heading : "\(option.from) → \(option.to)") {
@@ -144,7 +150,7 @@ private struct RouteDirectionView: View {
         .task(id: findingReverse) {
             if findingReverse { await findReverse() }
         }
-        .task { await loadStops() }
+        .task { if stops.isEmpty { await loadStops() } }
         .task(id: ArrivalPoll(phase: scenePhase, stop: selected)) {
             if scenePhase == .active, let stop = selected {
                 loadCachedArrival(at: stop)
@@ -160,25 +166,50 @@ private struct RouteDirectionView: View {
         }
     }
 
-    @ViewBuilder
+    private func boardingActions(_ stop: Stop) -> some View {
+        let target = BoardingStop(city: city, route: route, stop: stop)
+        let favorite = store.favorite(for: target) != nil
+        let tracking = store.trackingID == target.id
+        return HStack {
+            Button {
+                store.toggleFavorite(target, latest: arrival, checkedAt: checkedAt, live: arrivalIsLive)
+            } label: {
+                Label(favorite ? "取消收藏" : "收藏本站", systemImage: favorite ? "star.fill" : "star")
+            }
+            Spacer()
+            Button {
+                store.toggleReminder(target)
+            } label: {
+                Label(tracking ? "取消提醒" : "前台到站提醒", systemImage: tracking ? "bell.slash" : "bell")
+            }
+        }
+        .font(.subheadline)
+        .buttonStyle(.borderless)
+    }
+
     private func arrivalSummary(_ stop: Stop) -> some View {
-        Label("上车站 · \(stop.name)", systemImage: "mappin.circle")
-            .font(.subheadline)
-        if let arrival {
-            PredictionLabel(headline: arrival.headline, checkedAt: checkedAt, live: arrivalIsLive)
-                .font(.title2.weight(.semibold))
-            if !arrival.detail.isEmpty {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text("上车站 · \(stop.name)").font(.headline)
+                Spacer()
+                if let arrival {
+                    PredictionLabel(headline: arrival.headline, checkedAt: checkedAt, live: arrivalIsLive)
+                        .font(.title2.bold().monospacedDigit())
+                        .layoutPriority(1)
+                } else if !arrivalFailure {
+                    ProgressView("正在查询到站…").font(.footnote)
+                }
+            }
+            if let arrival, !arrival.detail.isEmpty {
                 Text(arrival.detail).font(.subheadline).foregroundStyle(.secondary)
             }
-        } else if !arrivalFailure {
-            ProgressView("正在查询到站…")
-        }
-        if arrivalFailure {
-            Text("到站查询失败，请下拉重试。").font(.footnote).foregroundStyle(.secondary)
-        }
-        if let checkedAt {
-            Text("查询于 \(checkedAt.formatted(date: Calendar.current.isDateInToday(checkedAt) ? .omitted : .abbreviated, time: .shortened))")
-                .font(.footnote).foregroundStyle(.secondary)
+            if arrivalFailure {
+                Text("到站查询失败，请下拉重试。").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let checkedAt {
+                Text("查询于 \(checkedAt.formatted(date: Calendar.current.isDateInToday(checkedAt) ? .omitted : .abbreviated, time: .shortened))")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -244,7 +275,7 @@ private struct RouteDirectionView: View {
             stops = result
             stopFailure = false
             let stop = result.first { $0.order == selected?.order }
-                ?? (previousStop == nil ? result.first : Stop.unique(named: previousStop, in: result))
+                ?? Stop.unique(named: previousStop, in: result)
             if let stop {
                 select(stop)
             }
@@ -305,6 +336,7 @@ private struct VehiclePositionsView: View {
 }
 
 struct TimetableView: View {
+    @ScaledMetric(relativeTo: .body) private var timeWidth: CGFloat = 58
     let city: String
     let route: Route
     @EnvironmentObject private var store: TransitStore
@@ -360,21 +392,8 @@ struct TimetableView: View {
                         if let interval = item.element.interval {
                             Label(interval, systemImage: "clock").foregroundStyle(.secondary)
                         }
-                        ForEach(Array(item.element.rows.enumerated()), id: \.offset) { rowItem in
-                            let row = rowItem.element
-                            let cancelled = row.note?.contains("停发") == true || row.note?.contains("取消") == true
-                            HStack(spacing: 12) {
-                                Text(row.time)
-                                    .font(.body.weight(.semibold).monospacedDigit())
-                                    .strikethrough(cancelled)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background((cancelled ? Color.orange : Color.blue).opacity(0.14),
-                                                in: RoundedRectangle(cornerRadius: 8))
-                                if let note = row.note {
-                                    Text(note).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                            }
+                        ForEach(Array(item.element.displayRows.enumerated()), id: \.offset) { block in
+                            departureTimes(block.element)
                         }
                     } header: {
                         if !item.element.title.isEmpty { Text(item.element.title) }
@@ -386,6 +405,26 @@ struct TimetableView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
+    }
+
+    @ViewBuilder
+    private func departureTimes(_ rows: [DepartureSchedule.Row]) -> some View {
+        if let row = rows.first, let note = row.note {
+            let cancelled = note.contains("停发") || note.contains("取消")
+            HStack(spacing: 12) {
+                Text(row.time)
+                    .font(.body.weight(.semibold).monospacedDigit())
+                    .strikethrough(cancelled)
+                    .foregroundStyle(cancelled ? Color.orange : Color.primary)
+                Text(note).font(.subheadline).foregroundStyle(.secondary)
+            }
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: timeWidth), spacing: 8)], spacing: 12) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { item in
+                    Text(item.element.time).font(.body.weight(.semibold).monospacedDigit())
+                }
+            }
+        }
     }
 
     private func timeCard(_ name: String, _ time: String, color: Color) -> some View {

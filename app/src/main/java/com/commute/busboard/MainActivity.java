@@ -14,6 +14,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -162,7 +163,7 @@ public final class MainActivity extends Activity {
         foreground = true;
         refresh();
         if (routePage != null) routePage.refresh();
-        if (stationPoll != null) main.postDelayed(stationPoll, REFRESH_INTERVAL);
+        if (stationPoll != null) stationPoll.run();
     }
 
     @Override protected void onStop() {
@@ -210,7 +211,7 @@ public final class MainActivity extends Activity {
         LinearLayout search = horizontal();
         search.setPadding(dp(15), dp(12), dp(13), dp(12));
         search.setMinimumHeight(dp(56));
-        search.setBackground(ripple(SURFACE, BORDER, 24));
+        search.setBackground(ripple(SURFACE, BORDER, 16));
         search.addView(icon(R.drawable.ui_search, BLUE), new LinearLayout.LayoutParams(dp(22), dp(22)));
         LinearLayout.LayoutParams hint = new LinearLayout.LayoutParams(0, WRAP, 1);
         hint.setMarginStart(dp(11));
@@ -218,15 +219,18 @@ public final class MainActivity extends Activity {
         search.addView(icon(R.drawable.ui_chevron_right, MUTED), new LinearLayout.LayoutParams(dp(20), dp(20)));
         search.setFocusable(true);
         search.setOnClickListener(view -> showSearch(provider, city, "", false));
-        add(page, search, 20);
+        add(page, search, 14);
 
-        Button nearby = button("附近站点", true, () -> showNearby(provider, city));
+        Button nearby = button("附近站点", false, () -> showNearby(provider, city));
+        nearby.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        nearby.setPaddingRelative(dp(17), 0, dp(13), 0);
         setButtonIcon(nearby, R.drawable.ui_my_location, false);
-        add(page, nearby, 10);
+        nearby.setCompoundDrawablePadding(dp(13));
+        add(page, nearby, 8);
 
         LinearLayout section = horizontal();
         section.setMinimumHeight(dp(48));
-        add(page, section, 20);
+        add(page, section, 12);
         section.addView(label("我的收藏", 21, TEXT, true), new LinearLayout.LayoutParams(0, WRAP, 1));
         addAction(section, button("添加小组件", false, this::showWidgetOptions), false);
 
@@ -243,13 +247,14 @@ public final class MainActivity extends Activity {
             message.setMarginStart(dp(13));
             empty.addView(text, message);
             text.addView(label("还没有收藏", 17, TEXT, true));
-            add(text, label("在线路详情选好上车站后，点「收藏本站」。", 14, MUTED, false), 4);
+            add(text, label("在线路详情选好上车站后，点「收藏」。", 14, MUTED, false), 4);
             add(page, empty, 5);
             return;
         }
 
         refreshButton = button("刷新", false, this::refresh);
         addAction(section, refreshButton, false);
+        add(page, label("长按收藏可换站、取消收藏或设置小组件", 12, MUTED, false), 2);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setClipToPadding(false);
@@ -336,7 +341,7 @@ public final class MainActivity extends Activity {
             card.time.setVisibility(View.GONE);
             return;
         }
-        setPrediction(card.arrival, arrival, favorite.updatedAt, card.live, 20, 16);
+        setPrediction(card.arrival, arrival, favorite.updatedAt, card.live, 23, 15);
         card.detail.setText(arrival.detail);
         card.detail.setVisibility(arrival.detail.isEmpty() ? View.GONE : View.VISIBLE);
         card.time.setVisibility(View.VISIBLE);
@@ -421,7 +426,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             hideKeyboard();
-            Runnable returnTo = () -> showSearch(provider, city, keyword, stations);
+            Runnable returnTo = choices.returnHere(page);
             query(choices, "正在搜索…", stations ? "没有找到站点" : "没有找到线路", () -> {
                 List<Choice> rows = new ArrayList<>();
                 if (stations) {
@@ -450,6 +455,13 @@ public final class MainActivity extends Activity {
             return false;
         });
         if (!previous.isEmpty()) search.run();
+        else {
+            field.requestFocus();
+            field.post(() -> {
+                if (field.hasFocus()) getSystemService(InputMethodManager.class)
+                        .showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
     }
 
     private void showNearby(Provider provider, String city) {
@@ -457,6 +469,7 @@ public final class MainActivity extends Activity {
         title(page, "附近站点", "重新定位", () -> showNearby(provider, city));
         add(page, label(city, 15, MUTED, false), 5);
         Choices choices = new Choices(page);
+        Runnable returnTo = choices.returnHere(page);
         Runnable locate = () -> {
             choices.show("正在定位…", Collections.emptyList());
             locator.locate(location -> {
@@ -470,7 +483,7 @@ public final class MainActivity extends Activity {
                         Stop stop = match.value;
                         String distance = stop.meters < 0 ? "" : stop.meters + " 米";
                         rows.add(Choice.place(stop.name, distance,
-                                () -> showStation(match.source, match.city, stop, () -> showNearby(provider, city))));
+                                () -> showStation(match.source, match.city, stop, returnTo)));
                     }
                     return rows;
                 });
@@ -493,6 +506,7 @@ public final class MainActivity extends Activity {
         if (stop.meters >= 0) context += " · 距你 " + stop.meters + " 米";
         add(page, label(context, 14, MUTED, false), 5);
         Choices choices = new Choices(page);
+        Runnable restore = choices.returnHere(page);
         Runnable load = () -> query(choices, "正在查询途经线路…", "暂无途经线路", () -> {
             Map<String, List<Choice>> groups = new LinkedHashMap<>();
             for (StopRoute line : sources.get(provider).stopRoutes(city, stop)) {
@@ -502,8 +516,11 @@ public final class MainActivity extends Activity {
                     groups.put(line.route.name, directions);
                 }
                 directions.add(Choice.line(line.route.name, line.route.heading(), line.preview.isEmpty() ? "暂无到站预报" : line.preview,
-                        () -> showRoute(provider, city, line.route, line.stop,
-                                () -> showStation(provider, city, stop, returnTo))));
+                        () -> showRoute(provider, city, line.route, line.stop, () -> {
+                            restore.run();
+                            stationPoll = choices.retry;
+                            stationPoll.run();
+                        })));
             }
             List<Choice> rows = new ArrayList<>();
             for (List<Choice> directions : groups.values()) rows.addAll(directions);
@@ -653,7 +670,8 @@ public final class MainActivity extends Activity {
                 android.util.Log.w("BusBoard", "Selection query failed", e);
                 main.post(() -> {
                     if (version != queryVersion) return;
-                    choices.showError();
+                    if (keepRows && !choices.rows.isEmpty()) choices.markStale();
+                    else choices.showError();
                     scheduleStationPoll();
                 });
             }
@@ -676,7 +694,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private LinearLayout setPage(boolean isHome, Runnable backAction) {
+    private void leavePage() {
         cancelQuery();
         stopRefresh();
         locator.cancel();
@@ -687,9 +705,13 @@ public final class MainActivity extends Activity {
             routePage.close();
             routePage = null;
         }
+        cards.clear();
+    }
+
+    private LinearLayout setPage(boolean isHome, Runnable backAction) {
+        leavePage();
         home = isHome;
         back = backAction;
-        cards.clear();
         LinearLayout root = vertical();
         root.setBackgroundColor(BACKGROUND);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -701,7 +723,7 @@ public final class MainActivity extends Activity {
             });
         }
         LinearLayout page = vertical();
-        page.setPadding(dp(18), dp(12), dp(18), 0);
+        page.setPadding(dp(16), dp(8), dp(16), 0);
         page.setFocusableInTouchMode(true);
         root.addView(page, new LinearLayout.LayoutParams(MATCH, MATCH));
         setContentView(root);
@@ -711,7 +733,7 @@ public final class MainActivity extends Activity {
 
     private Button title(LinearLayout page, String text, String action, Runnable onAction) {
         LinearLayout bar = horizontal();
-        bar.setMinimumHeight(dp(54));
+        bar.setMinimumHeight(dp(48));
         page.addView(bar);
         ImageView goBack = icon(R.drawable.ui_back, TEXT);
         goBack.setPadding(dp(11), dp(11), dp(11), dp(11));
@@ -765,26 +787,29 @@ public final class MainActivity extends Activity {
         Card(Favorite favorite) {
             this.favorite = favorite;
             view = vertical();
-            view.setPadding(dp(15), dp(13), dp(15), dp(13));
-            view.setBackground(ripple(SURFACE, BORDER, 20));
+            view.setPadding(dp(14), dp(10), dp(14), dp(10));
+            view.setBackground(ripple(SURFACE, BORDER, 16));
             view.setFocusable(true);
             view.setOnClickListener(row -> showRoute(favorite.source, favorite.city, favorite.route,
                     favorite.stop, MainActivity.this::showHome));
             view.setOnLongClickListener(row -> { manage(favorite); return true; });
             LinearLayout headline = horizontal();
             headline.addView(badge(favorite.route.name));
-            headline.addView(new View(MainActivity.this), new LinearLayout.LayoutParams(0, 0, 1));
-            arrival = label("", 20, TEXT, true);
-            arrival.setMaxWidth(dp(150));
+            addAction(headline, label(favorite.stop.name, 16, TEXT, true), true);
+            arrival = label("", 23, TEXT, true);
+            arrival.setMaxWidth(dp(120));
             arrival.setGravity(Gravity.END);
             addAction(headline, arrival, false);
             view.addView(headline);
-            add(view, label(favorite.stop.name, 17, TEXT, true), 9);
-            add(view, label(favorite.route.heading(), 14, MUTED, false), 3);
-            detail = label("", 14, MUTED, false);
-            add(view, detail, 5);
-            time = label("", 13, MUTED, false);
-            add(view, time, 6);
+            LinearLayout info = horizontal();
+            info.addView(label(favorite.route.heading(), 14, MUTED, false), new LinearLayout.LayoutParams(0, WRAP, 1));
+            detail = label("", 13, MUTED, false);
+            detail.setMaxWidth(dp(160));
+            detail.setGravity(Gravity.END);
+            addAction(info, detail, false);
+            add(view, info, 4);
+            time = label("", 12, MUTED, false);
+            add(view, time, 4);
         }
     }
 
@@ -794,7 +819,8 @@ public final class MainActivity extends Activity {
         final Route route;
         final String previousStop;
         final TextView station, eta, details, updated, stopCount;
-        final Button save, reminder, positions, reverse;
+        final Button save, reminder, positions, reverse, reload;
+        final LinearLayout actions;
         final Choices choices;
         final Runnable poll = this::refresh;
         List<Stop> stops = Collections.emptyList();
@@ -811,47 +837,46 @@ public final class MainActivity extends Activity {
             this.route = route;
             this.selected = selected;
             this.previousStop = previousStop;
-            title(page, route.name, "刷新", this::refresh);
+            reload = title(page, route.name, "刷新", this::refresh);
             String direction = route.from.isEmpty() ? route.heading() : route.from + " → " + route.to;
             LinearLayout directionRow = horizontal();
             directionRow.addView(label(direction, 15, MUTED, false), new LinearLayout.LayoutParams(0, WRAP, 1));
             reverse = button("换向", false, this::reverse);
             addAction(directionRow, reverse, false);
-            add(page, directionRow, 5);
+            add(page, directionRow, 4);
 
             LinearLayout summary = vertical();
-            summary.setPadding(dp(16), dp(13), dp(16), dp(12));
+            summary.setPadding(dp(14), dp(9), dp(14), dp(9));
             summary.setBackground(panel(SURFACE, BORDER));
-            add(page, summary, 12);
+            add(page, summary, 6);
             LinearLayout stationHeader = horizontal();
-            station = label(selected == null ? "请选择上车站" : selected.name, 17, TEXT, true);
+            station = label(selected == null ? "请在下方选择上车站" : selected.name, 17, TEXT, true);
             stationHeader.addView(station, new LinearLayout.LayoutParams(0, WRAP, 1));
-            TextView boardAt = badge("上车站");
-            addAction(stationHeader, boardAt, false);
+            eta = label("", 18, MUTED, true);
+            eta.setGravity(Gravity.END);
+            eta.setMaxWidth(dp(148));
+            addAction(stationHeader, eta, false);
             summary.addView(stationHeader);
-            eta = label("正在加载…", 26, MUTED, true);
-            add(summary, eta, 5);
             details = label("", 15, MUTED, false);
             details.setVisibility(View.GONE);
             add(summary, details, 4);
-            updated = label(city, 13, MUTED, false);
-            add(summary, updated, 7);
+            updated = label(city, 12, MUTED, false);
+            add(summary, updated, 3);
 
-            LinearLayout actions = horizontal();
-            add(page, actions, 10);
+            actions = horizontal();
+            add(page, actions, 6);
             save = button("收藏", false, this::toggleFavorite);
             reminder = button("到站提醒", true, () -> { if (selected != null) remind(target()); });
             positions = button("车辆位置", false, this::showVehicles);
             setButtonIcon(save, R.drawable.ui_star, false);
-            setButtonIcon(reminder, R.drawable.ui_bell, false);
-            addAction(actions, save, false);
+            addAction(actions, save, true);
             addAction(actions, reminder, true);
-            addAction(actions, positions, false);
+            addAction(actions, positions, true);
             LinearLayout stopsHeader = horizontal();
             stopCount = label("站序", 16, TEXT, true);
             stopsHeader.addView(stopCount, new LinearLayout.LayoutParams(0, WRAP, 1));
             addAction(stopsHeader, button("发车时刻表", false, () -> showTimetable(direction)), false);
-            add(page, stopsHeader, 8);
+            add(page, stopsHeader, 4);
 
             choices = new Choices(page, true);
             choices.retry = this::load;
@@ -871,16 +896,16 @@ public final class MainActivity extends Activity {
                         Stop match = selected;
                         if (match == null && previousStop != null) {
                             match = Stop.uniqueNamed(previousStop, stops);
-                        } else {
+                        } else if (selected != null) {
                             for (Stop candidate : stops) {
-                                if (selected == null || candidate.order == selected.order) {
+                                if (candidate.order == selected.order) {
                                     match = candidate;
                                     break;
                                 }
                             }
                         }
                         if (match == null) {
-                            eta.setText(stops.isEmpty() ? "该方向暂无站点" : "请在下方选择上车站");
+                            station.setText(stops.isEmpty() ? "该方向暂无站点" : "请在下方选择上车站");
                             renderStops();
                         } else {
                             select(match);
@@ -892,7 +917,7 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         if (routePage != this) return;
                         choices.showError();
-                        if (selected == null) eta.setText("站点加载失败");
+                        if (selected == null) station.setText("站点加载失败");
                         else select(selected);
                     });
                 }
@@ -945,7 +970,7 @@ public final class MainActivity extends Activity {
             lastArrival = cached == null ? null : cached.snapshot;
             lastUpdated = cached == null ? 0 : cached.updatedAt;
             live = false;
-            station.setText(stop.name);
+            station.setText("上车站 · " + stop.name);
             renderArrival(lastArrival == null ? "正在查询…" : "查询于");
             updateActions();
             renderStops();
@@ -1008,8 +1033,8 @@ public final class MainActivity extends Activity {
         }
 
         void renderArrival(String status) {
-            if (lastArrival == null) setEta(eta, status, false, 38, 26);
-            else setPrediction(eta, lastArrival, lastUpdated, live, 38, 26);
+            if (lastArrival == null) setEta(eta, status, false, 30, 16);
+            else setPrediction(eta, lastArrival, lastUpdated, live, 30, 17);
             String detail = lastArrival == null ? "" : lastArrival.detail;
             details.setText(detail);
             details.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1019,7 +1044,7 @@ public final class MainActivity extends Activity {
                 stamp = " " + (DateUtils.isToday(lastUpdated) ? "" : DateFormat.getDateFormat(MainActivity.this).format(date) + " ")
                         + DateFormat.getTimeFormat(MainActivity.this).format(date);
             }
-            updated.setText(city + " · " + status + stamp);
+            updated.setText(lastArrival == null ? city : city + " · " + status + stamp);
         }
 
         void renderStops() {
@@ -1039,7 +1064,10 @@ public final class MainActivity extends Activity {
                 boolean hasVehicle = position.inbound > 0 || position.parked > 0;
                 int color = hasVehicle ? GO : selected != null && stop.order < selected.order ? MUTED : BLUE;
                 rows.add(Choice.stop(stop.name, subtitle, stop.order, active, color,
-                        i == 0, i == stops.size() - 1, () -> select(stop)));
+                        i == 0, i == stops.size() - 1, () -> {
+                            select(stop);
+                            choices.revealStop(stop.order);
+                        }));
             }
             choices.show("该方向暂无站点", rows);
         }
@@ -1047,8 +1075,8 @@ public final class MainActivity extends Activity {
         void updateActions() {
             boolean hasStop = selected != null;
             Favorite saved = hasStop ? findFavorite(target()) : null;
-            save.setEnabled(hasStop);
-            reminder.setEnabled(hasStop);
+            actions.setVisibility(hasStop ? View.VISIBLE : View.GONE);
+            reload.setEnabled(hasStop);
             positions.setEnabled(live && lastArrival != null);
             save.setText(saved == null ? "收藏" : "已收藏");
             save.setContentDescription(saved == null ? "收藏本站" : "已收藏，打开收藏设置");
@@ -1176,27 +1204,43 @@ public final class MainActivity extends Activity {
             LinearLayout noteCard = timetableCard(warning ? WARN_TINT : QUIET, 0);
             noteCard.addView(label(notice, 14, warning ? WARN : MUTED, false));
             add(content, noteCard, 8);
+            TextView sample = label("", 15, TEXT, true);
+            int cellWidth = (int) Math.ceil(sample.getPaint().measureText("00:00")) + dp(18);
+            int columns = Math.max(1, Math.min(5, (content.getWidth() - dp(28)) / cellWidth));
             for (DepartureGroup group : timetable.groups) {
                 LinearLayout groupCard = timetableCard(SURFACE, BORDER);
                 if (!group.title.isEmpty()) groupCard.addView(label(group.title, 15, INK_BLUE, true));
                 if (group.headwayMinutes > 0) {
                     add(groupCard, label("约 " + group.headwayMinutes + " 分钟一班", 14, MUTED, false), 4);
                 }
+                LinearLayout times = null;
                 for (Departure trip : group.departures) {
                     String note = trip.note;
                     if (trip.cancelled && !note.contains("停发") && !note.contains("取消")) {
                         note = TransitSource.combine("停发", note);
                     }
+                    TextView time = label(trip.time, 15, TEXT, true);
+                    time.setFontFeatureSettings("tnum");
+                    time.setGravity(Gravity.CENTER);
+                    time.setPadding(0, dp(6), 0, dp(6));
+                    if (note.isEmpty()) {
+                        if (times == null || times.getChildCount() == columns) {
+                            times = horizontal();
+                            times.setWeightSum(columns);
+                            add(groupCard, times, 4);
+                        }
+                        addAction(times, time, true);
+                        continue;
+                    }
+                    times = null;
                     LinearLayout row = horizontal();
-                    row.setPaddingRelative(0, dp(3), 0, dp(3));
-                    TextView time = badge(trip.time);
                     if (trip.cancelled) {
                         time.setPaintFlags(time.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
                         time.setTextColor(WARN);
                         time.setBackground(shape(WARN_TINT, 0, 10));
                     }
-                    addAction(row, time, false);
-                    if (!note.isEmpty()) addAction(row, label(note, 14, trip.cancelled ? WARN : MUTED, false), true);
+                    row.addView(time, new LinearLayout.LayoutParams(cellWidth, WRAP));
+                    addAction(row, label(note, 14, trip.cancelled ? WARN : MUTED, false), true);
                     add(groupCard, row, 4);
                 }
                 add(content, groupCard, 8);
@@ -1273,6 +1317,8 @@ public final class MainActivity extends Activity {
         final boolean timeline;
         List<Choice> rows = Collections.emptyList();
         Runnable retry;
+        boolean stale;
+        int firstRow, rowOffset;
 
         Choices(LinearLayout page) {
             this(page, false);
@@ -1287,14 +1333,40 @@ public final class MainActivity extends Activity {
             page.addView(list, params);
             list.setAdapter(this);
             list.setDivider(new android.graphics.drawable.ColorDrawable(BACKGROUND));
-            list.setDividerHeight(dp(timeline ? 0 : 6));
+            list.setDividerHeight(dp(timeline ? 0 : 2));
             list.setPadding(0, 0, 0, dp(10));
             list.setClipToPadding(false);
-            list.setOnItemClickListener((parent, view, index, id) -> rows.get(index).select.run());
+            list.setOnItemClickListener((parent, view, index, id) -> {
+                firstRow = list.getFirstVisiblePosition();
+                rowOffset = list.getChildAt(0).getTop();
+                rows.get(index).select.run();
+            });
             show("", Collections.emptyList());
         }
 
+        Runnable returnHere(LinearLayout page) {
+            View root = (View) page.getParent();
+            Runnable parent = back;
+            return () -> {
+                leavePage();
+                back = parent;
+                setContentView(root);
+                page.requestFocus();
+                list.setSelectionFromTop(firstRow, rowOffset);
+            };
+        }
+
+        void markStale() {
+            stale = true;
+            status.setText("刷新失败，以下为旧预报");
+            status.setTextColor(WARN);
+            status.setVisibility(View.VISIBLE);
+            notifyDataSetChanged();
+        }
+
         void show(String emptyText, List<Choice> result) {
+            stale = false;
+            status.setTextColor(MUTED);
             boolean retainScroll = !rows.isEmpty() && !result.isEmpty();
             int anchor = 0, offset = 0;
             View firstVisible = list.getChildAt(0);
@@ -1314,6 +1386,17 @@ public final class MainActivity extends Activity {
         }
 
         void scrollToStop(int order) { restoreTimelineAnchor(order, 0); }
+
+        void revealStop(int order) {
+            list.post(() -> {
+                for (int i = 0; i < rows.size(); i++) {
+                    if (getItemId(i) == order) {
+                        list.smoothScrollToPosition(i);
+                        break;
+                    }
+                }
+            });
+        }
 
         private void restoreTimelineAnchor(int anchor, int offset) {
             int target = 0;
@@ -1346,7 +1429,9 @@ public final class MainActivity extends Activity {
 
         @Override public View getView(int index, View recycled, ViewGroup parent) {
             ChoiceRow row = recycled == null ? new ChoiceRow() : (ChoiceRow) recycled.getTag();
-            row.bind(getItem(index));
+            Choice item = getItem(index);
+            boolean newGroup = index > 0 && !item.eta.isEmpty() && !item.routeName.equals(getItem(index - 1).routeName);
+            row.bind(item, stale, newGroup);
             return row.view;
         }
     }
@@ -1394,14 +1479,16 @@ public final class MainActivity extends Activity {
             view.setTag(this);
         }
 
-        void bind(Choice choice) {
+        void bind(Choice choice, boolean stale, boolean newGroup) {
             boolean timeline = choice.order > 0;
-            view.setMinimumHeight(dp(choice.segment ? 48 : 60));
-            view.setPaddingRelative(dp(timeline ? 0 : 12), 0, dp(12), 0);
+            int gap = newGroup ? dp(8) : 0;
+            view.setMinimumHeight(dp(choice.segment ? 36 : timeline ? 50 : 56) + gap);
+            view.setPaddingRelative(dp(timeline ? 0 : 12), gap, dp(12), 0);
             int background = timeline ? BACKGROUND : SURFACE;
             if (choice.active) background = TINT;
             if (choice.lineColor == GO && !choice.segment) background = GO_TINT;
-            view.setBackground(ripple(background, 0, 15));
+            Drawable fill = ripple(background, 0, timeline ? 10 : 12);
+            view.setBackground(newGroup ? new android.graphics.drawable.InsetDrawable(fill, 0, gap, 0, 0) : fill);
             route.setText(choice.routeName);
             route.setVisibility(choice.routeName.isEmpty() ? View.GONE : View.VISIBLE);
             order.setVisibility(timeline ? View.VISIBLE : View.GONE);
@@ -1422,7 +1509,7 @@ public final class MainActivity extends Activity {
             arrivalColumn.setVisibility(choice.eta.isEmpty() ? View.GONE : View.VISIBLE);
             if (!choice.eta.isEmpty()) {
                 String[] lines = choice.eta.split("\n", 2);
-                setEta(eta, lines[0], true, 19, 14);
+                setEta(eta, lines[0], !stale, 19, 14);
                 etaDetail.setVisibility(lines.length > 1 ? View.VISIBLE : View.GONE);
                 if (lines.length > 1) etaDetail.setText(lines[1]);
             }
@@ -1509,15 +1596,18 @@ public final class MainActivity extends Activity {
         button.setPaddingRelative(dp(10), 0, dp(10), 0);
         button.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
                 new int[]{MUTED, primary ? SURFACE : INK_BLUE}));
-        button.setBackground(primary ? new RippleDrawable(ColorStateList.valueOf(0x38ffffff),
-                shape(BLUE, 0, 18), null) : ripple(TINT, 0, 18));
+        StateListDrawable background = new StateListDrawable();
+        background.addState(new int[]{-android.R.attr.state_enabled}, shape(QUIET, 0, 12));
+        background.addState(new int[]{}, primary ? new RippleDrawable(ColorStateList.valueOf(0x38ffffff),
+                shape(BLUE, 0, 12), null) : ripple(SURFACE, BORDER, 12));
+        button.setBackground(background);
         button.setStateListAnimator(null);
         button.setOnClickListener(view -> action.run());
         return button;
     }
 
     private GradientDrawable panel(int color, int border) {
-        return shape(color, border, 20);
+        return shape(color, border, 16);
     }
 
     private GradientDrawable shape(int color, int border, int radius) {
@@ -1563,6 +1653,8 @@ public final class MainActivity extends Activity {
     private Button searchTab(String title, boolean active, Runnable select) {
         Button tab = button(title, false, select);
         tab.setSelected(active);
+        tab.setTextColor(active ? INK_BLUE : MUTED);
+        if (active) tab.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         tab.setBackground(ripple(active ? SURFACE : QUIET, 0, 16));
         return tab;
     }

@@ -17,6 +17,12 @@ struct TransitChecks {
         precondition(scheduled.first == "07:40" && scheduled.last == "23:00" && scheduled.next == "08:20")
         precondition(scheduled.groups[0].rows.map(\.time) == ["07:40", "08:20"])
         precondition(scheduled.groups[0].rows.last?.note == "停发")
+        let mixed = DepartureSchedule.Group(title: "", rows: [
+            .init(time: "07:40"), .init(time: "08:00"), .init(time: "08:20", note: "停发"),
+            .init(time: "08:30", note: "区间车"), .init(time: "08:50")
+        ])
+        precondition(mixed.displayRows.map(\.count) == [2, 1, 1, 1])
+        precondition(mixed.displayRows.flatMap { $0 }.map(\.time) == mixed.rows.map(\.time))
 
         let history = DepartureSchedule.chelaile(detail: ["line": ["firstTime": "06:20", "lastTime": "21:30"]],
             departures: ["timeTableType": 2, "timetable": [
@@ -55,6 +61,7 @@ struct TransitChecks {
         precondition(outbound.reverseDirections(in: [outbound]).isEmpty)
         let newerStop = Stop(id: "8", name: "中途站", order: 8)
         let oldStop = Stop(id: "3", name: "中途站", order: 3)
+        precondition(Stop.unique(named: nil, in: [newerStop]) == nil)
         precondition(Stop.unique(named: "中途站", in: [newerStop]) == newerStop)
         precondition(Stop.unique(named: "中途站", in: [oldStop, newerStop]) == nil)
         let checkedAt = Date(timeIntervalSince1970: 1_000)
