@@ -47,14 +47,7 @@ struct HomeView: View {
                                     Text("等待查询").font(.subheadline)
                                 }
                             }
-                            HStack(alignment: .top) {
-                                Text(target.route.heading)
-                                Spacer()
-                                if let detail = favorite.latest?.detail, !detail.isEmpty {
-                                    Text(detail).multilineTextAlignment(.trailing)
-                                }
-                            }
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            favoriteInfo(target.route.heading, detail: favorite.latest?.detail ?? "")
                             if let checked = favorite.checkedAt {
                                 Text("\(target.city) · 更新于 \(checked.formatted(date: Calendar.current.isDateInToday(checked) ? .omitted : .abbreviated, time: .shortened))")
                                     .font(.footnote).foregroundStyle(.secondary)
@@ -78,6 +71,25 @@ struct HomeView: View {
                     .accessibilityLabel("选择城市，当前\(city)")
             }
         }
+    }
+
+    private func favoriteInfo(_ direction: String, detail: String) -> some View {
+        let lines = detail.split(separator: "\n", maxSplits: 1)
+        return VStack(alignment: .leading, spacing: 3) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(direction)
+                    Spacer()
+                    if let first = lines.first { Text(String(first)) }
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(direction)
+                    if let first = lines.first { Text(String(first)) }
+                }
+            }
+            if lines.count > 1 { Text(String(lines[1])) }
+        }
+        .font(.subheadline).foregroundStyle(.secondary)
     }
 }
 

@@ -338,12 +338,16 @@ public final class MainActivity extends Activity {
             card.arrival.setText(failed ? "更新失败" : "正在查询…");
             card.arrival.setTextColor(MUTED);
             card.detail.setVisibility(View.GONE);
+            card.next.setVisibility(View.GONE);
             card.time.setVisibility(View.GONE);
             return;
         }
         setPrediction(card.arrival, arrival, favorite.updatedAt, card.live, 23, 15);
-        card.detail.setText(arrival.detail);
+        String[] lines = arrival.detail.split("\n", 2);
+        card.detail.setText(lines[0]);
         card.detail.setVisibility(arrival.detail.isEmpty() ? View.GONE : View.VISIBLE);
+        card.next.setVisibility(lines.length > 1 ? View.VISIBLE : View.GONE);
+        if (lines.length > 1) card.next.setText(lines[1]);
         card.time.setVisibility(View.VISIBLE);
         Date updated = new Date(favorite.updatedAt);
         String time = DateFormat.getTimeFormat(this).format(updated);
@@ -508,22 +512,22 @@ public final class MainActivity extends Activity {
         Choices choices = new Choices(page);
         Runnable restore = choices.returnHere(page);
         Runnable load = () -> query(choices, "正在查询途经线路…", "暂无途经线路", () -> {
-            Map<String, List<Choice>> groups = new LinkedHashMap<>();
+            List<Choice> rows = new ArrayList<>();
             for (StopRoute line : sources.get(provider).stopRoutes(city, stop)) {
-                List<Choice> directions = groups.get(line.route.name);
-                if (directions == null) {
-                    directions = new ArrayList<>();
-                    groups.put(line.route.name, directions);
-                }
-                directions.add(Choice.line(line.route.name, line.route.heading(), line.preview.isEmpty() ? "暂无到站预报" : line.preview,
+                rows.add(Choice.line(line.route.name, line.route.heading(), line.preview.isEmpty() ? "暂无到站预报" : line.preview,
                         () -> showRoute(provider, city, line.route, line.stop, () -> {
                             restore.run();
                             stationPoll = choices.retry;
                             stationPoll.run();
                         })));
             }
-            List<Choice> rows = new ArrayList<>();
-            for (List<Choice> directions : groups.values()) rows.addAll(directions);
+            // The provider changes the order as vehicles arrive. Keep directions together across refreshes.
+            Collections.sort(rows, (a, b) -> {
+                int byLength = Integer.compare(a.routeName.length(), b.routeName.length());
+                if (byLength != 0) return byLength;
+                int byLine = a.routeName.compareTo(b.routeName);
+                return byLine != 0 ? byLine : a.title.compareTo(b.title);
+            });
             return rows;
         }, true);
         choices.retry = load;
@@ -782,7 +786,7 @@ public final class MainActivity extends Activity {
         boolean live;
         final Favorite favorite;
         final LinearLayout view;
-        final TextView arrival, detail, time;
+        final TextView arrival, detail, next, time;
 
         Card(Favorite favorite) {
             this.favorite = favorite;
@@ -808,6 +812,8 @@ public final class MainActivity extends Activity {
             detail.setGravity(Gravity.END);
             addAction(info, detail, false);
             add(view, info, 4);
+            next = label("", 13, MUTED, false);
+            add(view, next, 3);
             time = label("", 12, MUTED, false);
             add(view, time, 4);
         }
